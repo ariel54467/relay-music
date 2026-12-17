@@ -7,6 +7,7 @@
 - Generated Afterglow and Nightfall, decoded mono and stereo files, and rendered two playable previews. The demo's 16 drum attacks had 1.47 ms median absolute error in the four-bar overlap.
 - Passed 14 Python tests, 2 frontend unit tests, both linters, TypeScript and production build, and 2 Edge tests covering playback, switching, replay, seek, refresh, WAV download and local pair import.
 - A short unwarped fade is available for unreliable transitions. Only synthetic audio has been tested so far. No model is active.
+- Installed and built a fresh clone from GitHub. Both Edge tests passed again. Use `feature/relay-studio` for ongoing work and `milestone/01` for the M1 checkpoint.
 
 ## Resume here
 

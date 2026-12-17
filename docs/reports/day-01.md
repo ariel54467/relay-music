@@ -37,4 +37,8 @@ I listened to a mono copy of the smart preview and the original join. The natura
 
 Ran `uv run pytest -q -s` (14 passed), `uv run ruff check apps/api tests`, frontend unit tests (2 passed), ESLint, TypeScript, Vite build and Edge end-to-end tests (2 passed). The browser tests exercised a demo download and local import using generated WAVs. The API tests covered MP3/FLAC import, byte ranges, malformed files and cross-origin rejection. The missing-stretcher fallback rendered a 1.2-second native-tempo fade.
 
+## Clean checkout
+
+The initial code commit `610ca72` was pushed and cloned back from GitHub into a clean directory. Locked Python sync, npm clean install, production build, server startup and both Edge tests passed there. The cold demo-to-WAV test took 26.1 seconds, including analysis warm-up. The WAV reimport test took 3.3 seconds. The remote was empty before this project, so GitHub selected `feature/relay-studio` as its default branch. `milestone/01` tracks the first milestone separately.
+
 Full milestone acceptance remains open for cue selection, half-time and variable-tempo material, cancellation and data lifecycle. [Next task and launch instructions](../../PROGRESS.md).

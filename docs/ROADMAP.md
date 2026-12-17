@@ -35,5 +35,5 @@ Work starts December 17, 2026. The next 19 sessions start at 19:00 Asia/Taipei, 
 1. Read the latest checkpoint and report. Work on the first unfinished task on `feature/relay-studio`. Preserve unrelated changes.
 2. Write the initial report in `docs/reports/day-NN.md` as soon as implementation ends, before review. Include the intended behavior, files and unverified claims.
 3. Inspect the diff and run the appropriate checks. Record findings, fix issues and rerun. Append results and remaining limitations to the same report.
-4. Update `PROGRESS.md` with the next exact action and launch commands. Commit reviewed project files and push only the feature branch. Keep local recordings, data, secrets and automation settings private.
+4. Update `PROGRESS.md` with the next exact action and launch commands. Commit reviewed project files. Push to `feature/relay-studio` and the active milestone branch (`milestone/01` through `milestone/05`). Keep local recordings, data, secrets and automation settings private.
 5. At 8% remaining in either Codex usage window, stop development and checkpoint the current task, pending review and next action. Resume only after the relevant reset and a fresh usage check. Never mark unfinished work complete.
