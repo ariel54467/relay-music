@@ -1,0 +1,463 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import WaveSurfer from 'wavesurfer.js'
+import {
+  ArrowRight,
+  AudioLines,
+  Check,
+  ChevronRight,
+  CircleAlert,
+  Download,
+  Headphones,
+  ListMusic,
+  LoaderCircle,
+  Monitor,
+  Pause,
+  Play,
+  RotateCcw,
+  SkipBack,
+  Sparkles,
+  Upload,
+  Volume2,
+  VolumeX,
+} from 'lucide-react'
+import { clock, relative, loadPair, type Mode, type Pair } from './audio'
+import Artwork from './Artwork'
+import '@fontsource-variable/manrope'
+import './style.css'
+
+function Studio() {
+  const [pair, setPair] = useState<Pair>()
+  const [mode, setMode] = useState<Mode>('smart')
+  const [time, setTime] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const [volume, setVolume] = useState(0.78)
+  const [message, setMessage] = useState('Preparing demo')
+  const [error, setError] = useState('')
+  const controller = useRef<AbortController | null>(null)
+  const waves = useRef<HTMLDivElement>(null)
+  const player = useRef<WaveSurfer | null>(null)
+  const media = useRef<HTMLAudioElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const autoPlay = useRef(false)
+  const clip = pair?.[mode]
+  const plan = pair?.plan
+  const smart = mode === 'smart'
+  const title = pair?.demo === false ? 'Local pair' : 'Night drive'
+  const busy = Boolean(message)
+
+  const load = useCallback(async (files: File[] | null) => {
+    if (files && files.length !== 2) {
+      setError('Choose exactly two audio files together.')
+      return
+    }
+    controller.current?.abort()
+    const task = new AbortController()
+    controller.current = task
+    media.current?.pause()
+    autoPlay.current = false
+    setMessage(files ? 'Importing tracks' : 'Preparing demo')
+    setError('')
+    try {
+      const data = await loadPair(files, task.signal, setMessage)
+      if (!task.signal.aborted) {
+        setMode('smart')
+        setTime(0)
+        setPair(data)
+      }
+    } catch (e) {
+      if (!task.signal.aborted)
+        setError(e instanceof Error ? e.message : 'Could not load the tracks.')
+    } finally {
+      if (!task.signal.aborted) setMessage('')
+    }
+  }, [])
+
+  useEffect(() => {
+    void load(null)
+    return () => controller.current?.abort()
+  }, [load])
+
+  const start = useCallback(() => {
+    const audio = media.current
+    if (!audio) return
+    audio.play().catch((e) => {
+      if (e.name !== 'AbortError') setError('Playback unavailable. Try reloading the pair.')
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!waves.current || !media.current || !clip) return
+    const audio = media.current
+    audio.pause()
+    audio.currentTime = 0
+    const ws = WaveSurfer.create({
+      container: waves.current,
+      media: audio,
+      url: clip.url,
+      duration: clip.duration,
+      peaks: clip.peaks.map((row) => row.map((p) => p / 1000)),
+      height: 126,
+      cursorWidth: 0,
+      dragToSeek: true,
+      hideScrollbar: true,
+      splitChannels: ['#c3f761', '#b396ff'].map((color) => ({
+        waveColor: color,
+        progressColor: color,
+        barWidth: 2,
+        barGap: 1,
+        barRadius: 1,
+        normalize: true,
+        barHeight: 0.75,
+      })),
+    })
+    player.current = ws
+    ws.on('ready', () => {
+      if (autoPlay.current) {
+        autoPlay.current = false
+        start()
+      }
+    })
+    ws.on('error', (e) => {
+      if (e.name !== 'AbortError')
+        setError('Could not load this preview. Reload the demo or import the pair again.')
+    })
+    ws.on('timeupdate', setTime)
+    return () => {
+      audio.pause()
+      ws.destroy()
+      player.current = null
+    }
+  }, [clip, start])
+
+  useEffect(() => {
+    if (media.current) media.current.volume = volume
+  }, [volume])
+
+  function choose(next: Mode) {
+    if (!clip || busy) return
+    media.current?.pause()
+    setTime(0)
+    if (next === mode) {
+      player.current?.setTime(0)
+      start()
+    } else {
+      autoPlay.current = true
+      setMode(next)
+    }
+  }
+
+  const toggle = useCallback(() => {
+    if (!clip || busy) return
+    if (media.current?.paused) start()
+    else media.current?.pause()
+  }, [clip, busy, start])
+
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.target instanceof HTMLElement && e.target.closest('button,input,a,select,textarea'))
+        return
+      if (e.code === 'Space') {
+        e.preventDefault()
+        toggle()
+      }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault()
+        player.current?.skip(e.key === 'ArrowLeft' ? -2 : 2)
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [toggle])
+
+  return (
+    <>
+      <audio
+        ref={media}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+      />
+      <header>
+        <div className="shell flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <span className="logo">
+              <i />
+              <i />
+              <i />
+              <i />
+            </span>
+            <strong className="brand">Relay</strong>
+            <span className="tagline">Mix studio</span>
+          </div>
+          <div className="flex items-center gap-5">
+            <span className="local flex items-center gap-2">
+              <Monitor size={16} />
+              Local only
+            </span>
+            <button className="primary" disabled={busy} onClick={() => picker.current?.click()}>
+              <Upload />
+              Import tracks
+            </button>
+            <input
+              hidden
+              ref={picker}
+              multiple
+              type="file"
+              accept=".mp3,.flac,.wav"
+              aria-label="Choose two tracks"
+              onChange={(e) => {
+                if (e.target.files?.length) void load(Array.from(e.target.files))
+                e.target.value = ''
+              }}
+            />
+          </div>
+        </div>
+      </header>
+      <main className="shell">
+        {(error || pair?.tracks.some((t) => t.warnings.length)) && (
+          <div className="alert" role="alert">
+            <CircleAlert />
+            {error || pair?.tracks.flatMap((t) => t.warnings).join(' ')}
+            <button onClick={() => void load(null)}>Reload demo</button>
+          </div>
+        )}
+        <div className="workspace">
+          <aside className="panel">
+            <div className="row">
+              <h2 className="flex items-center gap-2">
+                <ListMusic />
+                Playlist
+              </h2>
+              <span className="micro">{pair ? '02' : '–'} TRACKS</span>
+            </div>
+            <div className="sleeve">
+              <Artwork />
+              <div>
+                <span className="micro">
+                  {pair?.demo === false ? 'YOUR FILES' : 'DEMO PLAYLIST'}
+                </span>
+                <h1>{title}</h1>
+              </div>
+            </div>
+            <div className="queue">
+              {pair?.tracks.map((t, i) => (
+                <div className="track" key={i}>
+                  <span className={'tile tile' + i}>
+                    <AudioLines size={21} />
+                  </span>
+                  <div className="min-w-0">
+                    <h3 title={t.name}>{t.name}</h3>
+                    <p>
+                      {t.bpm?.toFixed(1) ?? '—'} BPM &nbsp;·&nbsp; {clock(t.duration)}
+                    </p>
+                  </div>
+                  <span className={'badge color' + i}>{i === 0 ? 'OUT' : 'IN'}</span>
+                </div>
+              ))}
+              {!pair && (
+                <p className="hint">Two original instrumentals, generated on this computer.</p>
+              )}
+            </div>
+            <div className="mt-auto pt-5">
+              <button className="secondary w-full" disabled={busy} onClick={() => void load(null)}>
+                <RotateCcw />
+                {pair?.demo ? 'Reset demo' : 'Load demo'}
+              </button>
+              <p className="hint text-center">Or import two MP3, WAV or FLAC files.</p>
+            </div>
+          </aside>
+          <section className="panel editor">
+            <div className="row editor-heading">
+              <h2>Transition editor</h2>
+              <div className="modes">
+                {(['original', 'smart'] as Mode[]).map((m) => (
+                  <button
+                    key={m}
+                    aria-pressed={mode === m}
+                    disabled={busy || !clip}
+                    onClick={() => choose(m)}
+                  >
+                    {m === 'smart' ? <Sparkles /> : <Play />}
+                    {m === 'smart' ? 'Smart mix' : 'Original cut'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {clip && pair && plan && (
+              <div className="pair">
+                <span title={pair.tracks[0].name}>{pair.tracks[0].name}</span>
+                <ArrowRight />
+                <span title={pair.tracks[1].name}>{pair.tracks[1].name}</span>
+                <small className="ml-auto">{clock(clip.duration)} preview</small>
+              </div>
+            )}
+            <div className="timeline">
+              {clip && (
+                <>
+                  <div className="ticks">
+                    {Array.from({ length: 31 }, (_, i) => (i - 15) * Math.ceil(clip.duration / 7))
+                      .filter((t) => Math.abs((t + clip.start) / clip.duration - 0.5) < 0.46)
+                      .map((t) => (
+                        <span
+                          key={t}
+                          style={{ left: ((t + clip.start) / clip.duration) * 100 + '%' }}
+                        >
+                          {t === 0 ? '0s' : relative(t)}
+                        </span>
+                      ))}
+                  </div>
+                  <div
+                    className="shade"
+                    style={{
+                      left: (clip.start / clip.duration) * 100 + '%',
+                      width: (clip.overlap / clip.duration) * 100 + '%',
+                    }}
+                  />
+                  {clip.beats.map((beats, i) => (
+                    <div className={'markers lane' + i} key={i}>
+                      {beats.map((t, j) => (
+                        <i key={j} style={{ left: (t / clip.duration) * 100 + '%' }} />
+                      ))}
+                    </div>
+                  ))}
+                  <div className="lane-label color0">OUT</div>
+                  <div className="lane-label color1">IN</div>
+                  <div
+                    className="needle"
+                    style={{ left: Math.min((time / clip.duration) * 100, 100) + '%' }}
+                  />
+                  <span
+                    className="blend"
+                    style={{ left: ((clip.start + clip.overlap / 2) / clip.duration) * 100 + '%' }}
+                  >
+                    {smart ? clip.overlap.toFixed(2) + 's blend' : 'Cut'}
+                  </span>
+                </>
+              )}
+              <div className="waves" ref={waves} />
+              {busy && (
+                <div className="loading" role="status">
+                  <LoaderCircle className="animate-spin" />
+                  {message}
+                </div>
+              )}
+            </div>
+            {plan && clip && pair && (
+              <>
+                <div className="stats">
+                  <div>
+                    <span>Exit cue</span>
+                    <b>{(smart ? plan.exit : pair.tracks[0].duration).toFixed(2)} s</b>
+                  </div>
+                  <div>
+                    <span>Entry cue</span>
+                    <b>{(smart ? plan.entry : 0).toFixed(2)} s</b>
+                  </div>
+                  <div>
+                    <span>Mix tempo</span>
+                    <b>{smart && plan.tempo ? plan.tempo.toFixed(1) + ' BPM' : 'Native'}</b>
+                  </div>
+                  <div>
+                    <span>Overlap</span>
+                    <b>{clip.overlap.toFixed(2)} s</b>
+                  </div>
+                </div>
+                <div className="reason">
+                  <span className="check">
+                    <Check size={15} />
+                  </span>
+                  <div>
+                    <h3>{smart ? plan.method : 'Original cut'}</h3>
+                    <p>
+                      {smart
+                        ? plan.reason
+                        : 'Natural ending followed by the full opening, with no overlap or tempo change.'}
+                      {smart && plan.entry > 0
+                        ? ' ' + plan.entry.toFixed(2) + 's of opening silence removed.'
+                        : ''}
+                    </p>
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
+        </div>
+      </main>
+      <footer>
+        <div className="shell transport">
+          <div className="now flex items-center gap-3">
+            <Headphones size={20} />
+            <div>
+              <h3>{smart ? 'Smart mix' : 'Original cut'}</h3>
+              <p>
+                {pair?.tracks[0].name}
+                <ChevronRight />
+                {pair?.tracks[1].name}
+              </p>
+            </div>
+          </div>
+          <div className="controls flex items-center">
+            <button
+              disabled={!clip || busy}
+              aria-label="Restart preview"
+              onClick={() => choose(mode)}
+            >
+              <SkipBack fill="currentColor" />
+            </button>
+            <button
+              disabled={!clip || busy}
+              className="play"
+              onClick={toggle}
+              title={playing ? 'Pause' : pair?.demo && !time ? 'Play demo' : 'Play'}
+              aria-label={playing ? 'Pause' : pair?.demo && !time ? 'Play demo' : 'Play'}
+            >
+              {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
+            </button>
+            <span className="clock">{clock(time)}</span>
+            <input
+              type="range"
+              min="0"
+              max={clip?.duration || 0}
+              step=".01"
+              value={time}
+              disabled={busy || !clip}
+              aria-label="Seek"
+              onChange={(e) => player.current?.setTime(+e.target.value)}
+            />
+            <span className="clock muted">{clock(clip?.duration || 0)}</span>
+          </div>
+          <div className="actions flex items-center justify-end gap-2">
+            <button
+              className="mute"
+              onClick={() => setVolume(volume ? 0 : 0.78)}
+              aria-label={volume ? 'Mute' : 'Unmute'}
+            >
+              {volume ? <Volume2 /> : <VolumeX />}
+            </button>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step=".01"
+              value={volume}
+              aria-label="Volume"
+              onChange={(e) => setVolume(+e.target.value)}
+            />
+            <a
+              className="secondary"
+              aria-disabled={!clip || busy}
+              href={busy ? undefined : clip?.url}
+              download={'Relay-' + mode + '.wav'}
+            >
+              <Download />
+              WAV
+            </a>
+          </div>
+        </div>
+      </footer>
+    </>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<Studio />)

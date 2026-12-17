@@ -1,0 +1,84 @@
+# Relay
+
+**A local DJ transition studio by Ariel Arella Sugandik.** Hear two songs meet at their natural boundary, then compare the same pair with a tempo-aligned blend. The timeline shows each track's contribution and the reason for the transition.
+
+![Relay showing Afterglow and Nightfall in the transition editor with a 7.93-second overlap](docs/studio.png)
+
+Built with React, TypeScript, Vite, Tailwind CSS and WaveSurfer.js. FastAPI serves the built app and uses SQLite to track offline jobs. NumPy, SciPy, librosa and FFmpeg handle audio on the CPU.
+
+## Try the listening demo
+
+On Windows 11, install Git, uv and Node.js 22.12 or later. From PowerShell in a new directory run
+
+```powershell
+git clone --branch feature/relay-studio https://github.com/ariel54467/relay-music.git
+Set-Location relay-music
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
+```
+
+Open [the local studio](http://127.0.0.1:8000). The first load synthesizes **Afterglow** and **Nightfall** and warms up the analyzer. Press **Play demo** in the bottom transport. Click **Original cut** or **Smart mix** to restart that version. Click anywhere on the waveform to seek. **WAV** downloads the selected excerpt. Use **Import tracks** to choose two authorized files together.
+
+The generated pair has no external samples. No GPU, streaming account or API key is needed. Initial installation downloads dependencies. With the build and environment in place, restart using
+
+```powershell
+uv run --locked uvicorn relay.main:app --app-dir apps/api --loop asyncio:SelectorEventLoop --host 127.0.0.1 --port 8000
+```
+
+## How the audio moves
+
+```mermaid
+flowchart LR
+    F[Generated or local files] --> D[44.1 kHz stereo]
+    D --> A[Mono onset and beat analysis]
+    A --> P[Tempo and 4/4 confidence]
+    P --> R[Offline transition renderer]
+    D --> R
+    R --> W[Two WAV previews]
+    R --> S[SQLite job metadata]
+    S --> U[React and WaveSurfer]
+    W --> U
+```
+
+The CPU worker analyzes separate 30-second intro and outro windows. It compares four possible accent positions and estimates tempo from interbeat intervals. For a compatible pair, FFmpeg runs Rubber Band with linked stereo channels. A two-second tempo ramp borders the overlap. Equal-power gains blend the sources, then a shared gain keeps both previews below full scale. If confidence is weak, stretching fails or the change exceeds 3%, the player explains the short unwarped fade.
+
+The original cut preserves the natural ending and opening. The smart excerpt is shorter because the songs overlap and opening silence can be trimmed. Both include surrounding context. Waveform peaks come from the rendered layers. Beat lines are estimates. The clock above the waveform is relative to the transition.
+
+## Measurements on the generated pair
+
+| Measure | Result |
+| --- | --- |
+| Local tempo, outgoing and incoming | 120.011 and 121.991 BPM |
+| Target and overlap | 121.001 BPM for 7.934 s |
+| Median absolute timing error on the final WAV | 1.47 ms over 16 drum hits, none missed |
+| Original vs smart duration | 28.681 s vs 20.426 s |
+| Integrated level | −22.175 LUFS on each preview |
+| Peak sample magnitude | 0.8900 original, 0.7652 smart |
+
+These are measurements on two deterministic 4/4 instrumentals. The [audio tests](tests/dsp/test_demo.py) detect drum attacks in the final PCM and compare them with the fixture timing. See the [listening notes and limitations](docs/reports/day-01.md) before extrapolating to other music.
+
+## Development and checks
+
+Run these commands from the repository root. The browser tests use Microsoft Edge and the production build. For live UI changes, run `npm.cmd --prefix apps/web run dev` in another terminal alongside the API.
+
+```powershell
+uv sync --locked
+npm.cmd --prefix apps/web ci
+uv run pytest -q -s
+uv run ruff check apps/api tests
+npm.cmd --prefix apps/web run test
+npm.cmd --prefix apps/web run lint
+npm.cmd --prefix apps/web run build
+npm.cmd --prefix apps/web run e2e
+```
+
+To inspect decoder and stretch support while Relay is running, run `Invoke-RestMethod http://127.0.0.1:8000/api/health`. Uploads default to 48 MiB per file and 12–360 seconds. Set `RELAY_FILE_MB`, `RELAY_MAX_SECONDS` or `RELAY_DATA` before startup to adjust local settings.
+
+## Scope and privacy
+
+This first slice renders two short previews. Playlist optimization, editable cues, full-length export and preference learning are [planned](docs/ROADMAP.md). The 4/4 assumption favors steady instrumental recordings. Musical quality needs listening tests.
+
+Use files you have permission to process. Audio stays on the loopback service. The worker removes input copies after processing. Rendered excerpts and job metadata, including names and hashes, stay in `.relay/audio` until deleted. Stop the server with Ctrl+C, then delete that folder to clear the local library. Do not expose this development server to a network.
+
+The Python lock includes imageio-ffmpeg. The Windows FFmpeg binary used for development enables GPL components including Rubber Band. Check the exact binary's licensing and corresponding source obligations before redistributing a bundled build. This repository contains source and dependency locks, with no native executable or user music.
+
+See [progress](PROGRESS.md), [daily reports](docs/reports/) and [local API docs](http://127.0.0.1:8000/docs).
