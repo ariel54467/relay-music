@@ -8,6 +8,7 @@ import {
   ChevronRight,
   CircleAlert,
   Download,
+  HardDrive,
   Headphones,
   ListMusic,
   LoaderCircle,
@@ -21,13 +22,29 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react'
-import { clock, relative, loadPair, type Mode, type Pair } from './audio'
+import {
+  cancelJob,
+  clock,
+  relative,
+  loadPair,
+  ImportError,
+  type FileResult,
+  type Job,
+  type Mode,
+  type Pair,
+} from './audio'
 import Artwork from './Artwork'
+import Sessions from './Sessions'
 import '@fontsource-variable/manrope'
 import './style.css'
 
 function Studio() {
-  const [pair, setPair] = useState<Pair>()
+  const [pair, setPair] = useState<Pair & { id: string }>()
+  const [job, setJob] = useState<Job>()
+  const [sessions, setSessions] = useState(false)
+  const [failures, setFailures] = useState<FileResult[]>([])
+  const [cancelling, setCancelling] = useState(false)
+  const [cancelled, setCancelled] = useState(false)
   const [mode, setMode] = useState<Mode>('smart')
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -43,10 +60,13 @@ function Studio() {
   const clip = pair?.[mode]
   const plan = pair?.plan
   const smart = mode === 'smart'
-  const title = pair?.demo === false ? 'Local pair' : 'Night drive'
   const busy = Boolean(message)
+  const title =
+    !pair && !busy ? 'No tracks loaded' : pair?.demo === false ? 'Local pair' : 'Night drive'
 
   const load = useCallback(async (files: File[] | null) => {
+    setCancelled(false)
+    setFailures([])
     if (files && files.length !== 2) {
       setError('Choose exactly two audio files together.')
       return
@@ -57,21 +77,48 @@ function Studio() {
     media.current?.pause()
     autoPlay.current = false
     setMessage(files ? 'Importing tracks' : 'Preparing demo')
+    setJob(undefined)
+    setCancelling(false)
     setError('')
     try {
-      const data = await loadPair(files, task.signal, setMessage)
-      if (!task.signal.aborted) {
-        setMode('smart')
-        setTime(0)
-        setPair(data)
+      const data = await loadPair(files, task.signal, (progress) => {
+        setMessage(progress.message)
+        setJob(progress)
+      })
+      if (task.signal.aborted) return
+      if (!data) {
+        setCancelled(true)
+        return
       }
+      setMode('smart')
+      setTime(0)
+      setPair(data)
     } catch (e) {
-      if (!task.signal.aborted)
+      if (!task.signal.aborted) {
+        if (e instanceof ImportError) setFailures(e.files)
         setError(e instanceof Error ? e.message : 'Could not load the tracks.')
+      }
     } finally {
-      if (!task.signal.aborted) setMessage('')
+      if (!task.signal.aborted) {
+        setJob(undefined)
+        setMessage('')
+      }
     }
   }, [])
+
+  async function cancel() {
+    if (!job) return
+    const task = controller.current
+    setCancelling(true)
+    try {
+      await cancelJob(job.id)
+    } catch (e) {
+      if (task === controller.current) {
+        setError(e instanceof Error ? e.message : 'Could not cancel. Try again.')
+        setCancelling(false)
+      }
+    }
+  }
 
   useEffect(() => {
     void load(null)
@@ -87,9 +134,14 @@ function Studio() {
   }, [])
 
   useEffect(() => {
-    if (!waves.current || !media.current || !clip) return
+    if (!waves.current || !media.current) return
     const audio = media.current
     audio.pause()
+    if (!clip) {
+      audio.removeAttribute('src')
+      audio.load()
+      return
+    }
     audio.currentTime = 0
     const ws = WaveSurfer.create({
       container: waves.current,
@@ -155,7 +207,11 @@ function Studio() {
 
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.target instanceof HTMLElement && e.target.closest('button,input,a,select,textarea'))
+      if (
+        sessions ||
+        busy ||
+        (e.target instanceof HTMLElement && e.target.closest('button,input,a,select,textarea'))
+      )
         return
       if (e.code === 'Space') {
         e.preventDefault()
@@ -168,7 +224,7 @@ function Studio() {
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [toggle])
+  }, [toggle, sessions, busy])
 
   return (
     <>
@@ -195,6 +251,18 @@ function Studio() {
               <Monitor size={16} />
               Local only
             </span>
+            <button
+              className="library-button"
+              aria-label="Local sessions"
+              disabled={busy}
+              onClick={() => {
+                media.current?.pause()
+                setSessions(true)
+              }}
+            >
+              <HardDrive />
+              <span>Sessions</span>
+            </button>
             <button className="primary" disabled={busy} onClick={() => picker.current?.click()}>
               <Upload />
               Import tracks
@@ -214,12 +282,57 @@ function Studio() {
           </div>
         </div>
       </header>
+      {sessions && (
+        <Sessions
+          current={pair?.id}
+          onClose={() => setSessions(false)}
+          onDelete={(deleted) => {
+            if (deleted.id === pair?.id) {
+              setPair(undefined)
+              setTime(0)
+            }
+            if (deleted.status === 'failed' || deleted.id === pair?.id) {
+              setError('')
+              setFailures([])
+            }
+            setCancelled(false)
+          }}
+        />
+      )}
       <main className="shell">
         {(error || pair?.tracks.some((t) => t.warnings.length)) && (
           <div className="alert" role="alert">
             <CircleAlert />
-            {error || pair?.tracks.flatMap((t) => t.warnings).join(' ')}
-            <button onClick={() => void load(null)}>Reload demo</button>
+            <div>
+              {failures.length
+                ? failures.map((f, i) => (
+                    <div key={i}>
+                      <strong>{f.name}</strong> · {f.error}
+                    </div>
+                  ))
+                : error ||
+                  pair?.tracks.map((t, i) =>
+                    t.warnings.length ? (
+                      <div key={i}>
+                        <strong>{t.name}</strong> · {t.warnings.join(' ')}
+                      </div>
+                    ) : null,
+                  )}
+            </div>
+            {failures.length ? (
+              <button
+                onClick={() => {
+                  setFailures([])
+                  setError('')
+                }}
+              >
+                Dismiss
+              </button>
+            ) : (
+              <button disabled={busy} onClick={() => void load(null)}>
+                Reload demo
+              </button>
+            )}
           </div>
         )}
         <div className="workspace">
@@ -235,7 +348,11 @@ function Studio() {
               <Artwork />
               <div>
                 <span className="micro">
-                  {pair?.demo === false ? 'YOUR FILES' : 'DEMO PLAYLIST'}
+                  {!pair && !busy
+                    ? 'PLAYLIST'
+                    : pair?.demo === false
+                      ? 'YOUR FILES'
+                      : 'DEMO PLAYLIST'}
                 </span>
                 <h1>{title}</h1>
               </div>
@@ -264,7 +381,13 @@ function Studio() {
                 <RotateCcw />
                 {pair?.demo ? 'Reset demo' : 'Load demo'}
               </button>
-              <p className="hint text-center">Or import two MP3, WAV or FLAC files.</p>
+              <p className="hint text-center" role="status">
+                {cancelled
+                  ? pair
+                    ? 'Job cancelled. Your previous pair is ready.'
+                    : 'Job cancelled.'
+                  : 'Or import two MP3, WAV or FLAC files.'}
+              </p>
             </div>
           </aside>
           <section className="panel editor">
@@ -336,11 +459,38 @@ function Studio() {
                 </>
               )}
               <div className="waves" ref={waves} />
-              {busy && (
-                <div className="loading" role="status">
-                  <LoaderCircle className="animate-spin" />
-                  {message}
+              {busy ? (
+                <div className="loading">
+                  <div className="flex items-center gap-2" role="status">
+                    <LoaderCircle className="animate-spin" />
+                    {message}
+                  </div>
+                  {job && (
+                    <>
+                      <ul>
+                        {job.files.map((file, i) => (
+                          <li className="row" key={i}>
+                            <span title={file.name}>{file.name}</span>
+                            <span>{file.status}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      <button
+                        className="secondary"
+                        disabled={cancelling || job.status === 'cancelling'}
+                        onClick={() => void cancel()}
+                      >
+                        {cancelling || job.status === 'cancelling' ? 'Cancelling…' : 'Cancel job'}
+                      </button>
+                    </>
+                  )}
                 </div>
+              ) : (
+                !clip && (
+                  <div className="loading">
+                    <p>Load the demo or import two tracks to begin.</p>
+                  </div>
+                )
               )}
             </div>
             {plan && clip && pair && (

@@ -25,14 +25,19 @@ def decode(path: Path) -> tuple[np.ndarray, list[str]]:
         raise ValueError("Cannot decode this file. Try a different WAV, MP3 or FLAC.") from exc
     if len(y) < 12 * sr or len(y) > MAX_SECONDS * sr:
         raise ValueError(f"Choose a track between 12 and {MAX_SECONDS} seconds long.")
-    if not np.isfinite(y).all():
+    source_peak = np.max(np.abs(y))
+    if not np.isfinite(source_peak):
         raise ValueError("Invalid audio samples. Re-export the file.")
     if sr != RATE:
         y = soxr.resample(y, sr, RATE)
     peak = np.max(np.abs(y))
-    if peak < 0.0001:
+    if not np.isfinite(peak):
+        raise ValueError("Invalid audio samples. Re-export the file.")
+    if peak <= 0.0001:
         raise ValueError("This track is silent. Choose a file with audible music.")
-    warnings = ["Near full scale. Check the source for clipping."] if peak >= 0.9999 else []
+    warnings = []
+    if max(source_peak, peak) >= 0.9999:
+        warnings.append("Near full scale. Check the source for clipping.")
     if peak > 1:
         y /= peak
     return (np.repeat(y, 2, axis=1) if y.shape[1] == 1 else y), warnings

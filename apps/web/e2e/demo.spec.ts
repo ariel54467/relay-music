@@ -46,7 +46,7 @@ test('generated pair to seekable smart WAV', async ({ page }, testInfo) => {
   expect(errors).toEqual([])
 })
 
-test('import two local WAV files through the studio', async ({ page }) => {
+test('cancel an import, retry, play and remove the local pair', async ({ page }, testInfo) => {
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Import tracks' })).toBeEnabled({ timeout: 90000 })
   const { result } = await (await page.request.post('/api/demo')).json()
@@ -57,9 +57,74 @@ test('import two local WAV files through the studio', async ({ page }) => {
       buffer: await (await page.request.get(result[key].url)).body(),
     })),
   )
-  await page.locator('input[type=file]').setInputFiles(files)
+  const picker = page.locator('input[type=file]')
+  const jobResponse = page.waitForResponse('**/api/tracks')
+  await picker.setInputFiles(files)
+  const { id } = await (await jobResponse).json()
+  await page.getByRole('button', { name: 'Cancel job' }).click()
+  await expect(page.getByRole('button', { name: 'Play demo' })).toBeEnabled({ timeout: 45000 })
+  await expect(page.getByText(/Job cancelled/)).toBeVisible()
+  expect((await (await page.request.get('/api/jobs/' + id)).json()).status).toBe('cancelled')
+  await picker.setInputFiles(files)
   await expect(page.getByRole('heading', { name: 'Local pair' })).toBeVisible({ timeout: 45000 })
   await expect(page.getByRole('heading', { name: 'Replay-original' })).toBeVisible()
   await page.getByRole('button', { name: 'Play', exact: true }).click()
-  await expect(page.locator('audio')).toHaveJSProperty('paused', false)
+  const audio = page.locator('audio')
+  await expect(audio).toHaveJSProperty('paused', false)
+  const url = await audio.getAttribute('src')
+  await page.getByRole('button', { name: 'Local sessions' }).click()
+  await expect(audio).toHaveJSProperty('paused', true)
+  const dialog = page.getByRole('dialog')
+  const current = dialog.getByRole('listitem').filter({ hasText: 'Current' })
+  await current.getByRole('button', { name: 'Delete' }).click()
+  await expect(current.getByText('Confirm delete')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('sessions.png') })
+  await current.getByRole('button', { name: 'Confirm delete' }).click()
+  await expect(current).toHaveCount(0)
+  await expect(audio).not.toHaveAttribute('src')
+  expect((await page.request.get(url!)).status()).toBe(404)
+  const cancelled = dialog.getByRole('listitem').filter({ hasText: 'cancelled' }).first()
+  await cancelled.getByRole('button', { name: 'Delete' }).click()
+  await cancelled.getByRole('button', { name: 'Confirm delete' }).click()
+  await expect(dialog.getByText('Confirm delete')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Load demo' }).click()
+  await expect(page.getByRole('button', { name: 'Play demo' })).toBeEnabled()
+})
+
+test('both file errors are visible and the previous pair survives', async ({ page }, testInfo) => {
+  await page.goto('/')
+  const play = page.getByRole('button', { name: 'Play demo' })
+  await expect(play).toBeEnabled({ timeout: 90000 })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('input[type=file]').setInputFiles(
+    ['broken-' + 'a'.repeat(80) + '.wav', 'wrong.flac'].map((name) => ({
+      name,
+      mimeType: 'audio/wav',
+      buffer: Buffer.from('bad file'),
+    })),
+  )
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText('broken-')
+  await expect(alert).toContainText('wrong.flac')
+  await expect(alert.getByText(/Cannot decode/)).toHaveCount(2)
+  await expect(play).toBeEnabled()
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await page.screenshot({ path: testInfo.outputPath('errors.png'), fullPage: true })
+  await page.getByRole('button', { name: 'Local sessions' }).click()
+  const failed = page.getByRole('listitem').filter({ hasText: 'failed' }).first()
+  await failed.getByRole('button', { name: 'Delete' }).click()
+  await failed.getByRole('button', { name: 'Confirm delete' }).click()
+  await expect(page.getByText('Confirm delete')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(alert).toHaveCount(0)
+  await page.locator('input[type=file]').setInputFiles([
+    { name: 'empty.wav', mimeType: 'audio/wav', buffer: Buffer.alloc(0) },
+    { name: 'other.wav', mimeType: 'audio/wav', buffer: Buffer.from('unprocessed') },
+  ])
+  await expect(alert).toContainText('empty.wav')
+  await expect(alert).toContainText('Empty file')
+  await expect(alert).not.toContainText('other.wav')
+  await alert.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(alert).toHaveCount(0)
 })

@@ -18,6 +18,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
 
 Open [the local studio](http://127.0.0.1:8000). The first load synthesizes **Afterglow** and **Nightfall** and warms up the analyzer. Press **Play demo** in the bottom transport. Click **Original cut** or **Smart mix** to restart that version. Click anywhere on the waveform to seek. **WAV** downloads the selected excerpt. Use **Import tracks** to choose two authorized files together.
 
+After upload, check progress for each file or press **Cancel job**. Queued work stops immediately. A running job finishes its current audio step before cleanup. A failed or cancelled import leaves the previous pair available. Open **Sessions** (the drive icon on narrow screens) to see storage use, cancel a background job or delete a session. Deletion removes both previews and the record, including filenames and hashes. It leaves your source files and downloaded copies intact.
+
 The generated pair has no external samples. No GPU, streaming account or API key is needed. Initial installation downloads dependencies. With the build and environment in place, restart using
 
 ```powershell
@@ -58,7 +60,7 @@ These are measurements on two deterministic 4/4 instrumentals. The [audio tests]
 
 ## Development and checks
 
-Run these commands from the repository root. The browser tests use Microsoft Edge and the production build. For live UI changes, run `npm.cmd --prefix apps/web run dev` in another terminal alongside the API.
+Run these commands from the repository root. The browser tests use Microsoft Edge and the production build. Leave port 8000 free so Playwright can start its own server with isolated data in `.relay/test-audio`. For live UI changes, run `npm.cmd --prefix apps/web run dev` in another terminal alongside the API.
 
 ```powershell
 uv sync --locked
@@ -71,13 +73,25 @@ npm.cmd --prefix apps/web run build
 npm.cmd --prefix apps/web run e2e
 ```
 
-To inspect decoder and stretch support while Relay is running, run `Invoke-RestMethod http://127.0.0.1:8000/api/health`. Uploads default to 48 MiB per file and 12–360 seconds. Set `RELAY_FILE_MB`, `RELAY_MAX_SECONDS` or `RELAY_DATA` before startup to adjust local settings.
+To inspect decoder and stretch support while Relay is running, run `Invoke-RestMethod http://127.0.0.1:8000/api/health`. Set environment variables in PowerShell before startup to change the defaults.
+
+| Setting | Default | What it controls |
+| --- | --- | --- |
+| `RELAY_FILE_MB` | 48 | MiB per uploaded file |
+| `RELAY_MAX_SECONDS` | 360 | Maximum track length in seconds. The minimum is 12 seconds. |
+| `RELAY_MAX_JOBS` | 3 | One running job and up to two queued by default. Also caps concurrent upload requests. |
+| `RELAY_DISK_MB` | 512 | MiB for session audio. Each active pair reserves the larger of 32 MiB and the sum of its input sizes. |
+| `RELAY_DATA` | `.relay/audio` | Dedicated directory for the local database and session files |
+
+The disk budget covers Relay's session audio. Leave additional free space for SQLite and temporary multipart uploads. The library holds up to 256 sessions including failed and cancelled jobs. When full, Relay asks you to delete a session. It never evicts a saved pair automatically. Use one server process per data directory.
+
+`POST /api/tracks` accepts two `files` fields. Poll `GET /api/jobs/{id}` for the ordered `files` results and the pair's status. Use `DELETE /api/jobs/{id}` to cancel. Wait for `cancelled` before removing the record via `DELETE /api/sessions/{id}`. The ID is the same for both. `GET /api/sessions` lists all local sessions, used bytes and additional reservations. Busy sessions return HTTP 409 on deletion. A full queue returns 429 and insufficient local storage returns 507.
 
 ## Scope and privacy
 
 This first slice renders two short previews. Playlist optimization, editable cues, full-length export and preference learning are [planned](docs/ROADMAP.md). The 4/4 assumption favors steady instrumental recordings. Musical quality needs listening tests.
 
-Use files you have permission to process. Audio stays on the loopback service. The worker removes input copies after processing. Rendered excerpts and job metadata, including names and hashes, stay in `.relay/audio` until deleted. Stop the server with Ctrl+C, then delete that folder to clear the local library. Do not expose this development server to a network.
+Use files you have permission to process. Audio stays on the loopback service. The worker removes input copies after processing. Rendered excerpts and job metadata stay in the local library until deleted. To clear the entire library, stop the server with Ctrl+C, then remove its dedicated data directory. Do not expose this development server to a network.
 
 The Python lock includes imageio-ffmpeg. The Windows FFmpeg binary used for development enables GPL components including Rubber Band. Check the exact binary's licensing and corresponding source obligations before redistributing a bundled build. This repository contains source and dependency locks, with no native executable or user music.
 

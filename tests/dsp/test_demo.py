@@ -1,5 +1,6 @@
 """Reference musical events live here, outside the analysis and render code."""
 
+from concurrent.futures import CancelledError
 from dataclasses import replace
 from time import perf_counter
 
@@ -93,6 +94,22 @@ def test_unwarped_fallback(pair, tmp_path, monkeypatch):
     signal, rate = sf.read(tmp_path / "smart.wav")
     assert abs(len(signal) / rate - 26.8) < 0.001
     assert np.isfinite(signal).all() and abs(signal).max() < 1
+
+
+def test_preview_budget_and_cancellation_between_writes(pair, tmp_path, monkeypatch):
+    monkeypatch.setattr("relay.audio.mix.available", lambda: False)
+    with pytest.raises(ValueError, match="workspace"):
+        render(*pair, tmp_path, max_bytes=100)
+    assert not list(tmp_path.iterdir())
+
+    def checkpoint():
+        if (tmp_path / "original.wav").exists():
+            raise CancelledError
+
+    with pytest.raises(CancelledError):
+        render(*pair, tmp_path, checkpoint=checkpoint)
+    assert (tmp_path / "original.wav").is_file()
+    assert not (tmp_path / "smart.wav").exists()
 
 
 @pytest.mark.skipif(not available(), reason="Requires FFmpeg with Rubber Band")

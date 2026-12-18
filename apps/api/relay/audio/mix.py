@@ -134,7 +134,18 @@ def ramp_time(seconds, rate):
     return 2 * seconds / (rate + np.sqrt(rate**2 + 2 * (1 - rate) * seconds / RAMP))
 
 
-def render(a, b, analysis_a, analysis_b, directory, tolerance=0.03):
+def render(
+    a,
+    b,
+    analysis_a,
+    analysis_b,
+    directory,
+    tolerance=0.03,
+    *,
+    checkpoint=lambda: None,
+    max_bytes=None,
+):
+    checkpoint()
     p = plan(analysis_a, analysis_b, len(a) / RATE, len(b) / RATE, tolerance)
     beats_a, beats_b = analysis_a.outro.beats, analysis_b.intro.beats
     if p.tempo:
@@ -143,12 +154,14 @@ def render(a, b, analysis_a, analysis_b, directory, tolerance=0.03):
         hi = entry + round((CONTEXT + p.overlap * p.rate_b) * RATE)
         try:
             stretched_a = stretch(a[lo:], p.rate_a, False)
+            checkpoint()
             stretched_b = stretch(b[entry:hi], p.rate_b, True)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
             p = fallback(len(a) / RATE, "Stretch verification failed. Both tempos stay unchanged.")
     if not p.tempo:
         lo = max(0, len(a) - 14 * RATE)
         hi = min(len(b), 14 * RATE)
+    checkpoint()
     left, right = balance(a[lo:]), balance(b[:hi])
     unwarped = [t - lo / RATE for t in beats_a]
     original = clip(left, right, 0, unwarped, beats_b)
@@ -161,6 +174,10 @@ def render(a, b, analysis_a, analysis_b, directory, tolerance=0.03):
         smart = clip(balance(stretched_a), balance(stretched_b), p.overlap, time_a, time_b)
     else:
         smart = clip(left, right, p.overlap, unwarped, beats_b)
+    # Stereo PCM16 WAVs have four bytes per frame and a 44-byte header each.
+    if max_bytes is not None and sum(44 + 4 * len(x[0]) for x in (original, smart)) > max_bytes:
+        raise ValueError("Previews exceed the session workspace. Try a shorter transition.")
+    checkpoint()
     result = {"plan": asdict(p)}
     headroom = min(1, 0.89 / max(np.max(np.abs(original[0])), np.max(np.abs(smart[0]))))
     meter = pyln.Meter(RATE)
@@ -173,6 +190,7 @@ def render(a, b, analysis_a, analysis_b, directory, tolerance=0.03):
         data["peaks"] = [
             np.rint(np.array(row) * gain).astype(int).tolist() for row in data["peaks"]
         ]
+        checkpoint()
         sf.write(directory / f"{key}.wav", audio, RATE, subtype="PCM_16")
         result[key] = data
     return result
