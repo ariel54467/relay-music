@@ -7,9 +7,10 @@ import soundfile as sf
 
 from . import RATE
 from .analysis import Analysis, Section
+from .cues import BEATS, FADE, candidates, select, validate
 from .stretch import CONTEXT, RAMP, available, stretch
 
-ENGINE = "relay-0.1.2"
+ENGINE = "relay-0.2.0"
 
 
 @dataclass(frozen=True)
@@ -20,13 +21,26 @@ class Transition:
     tempo: float | None
     exit: float
     entry: float
+    end: float
+    skipped_out: float
+    skipped_in: float
     rate_a: float = 1
     rate_b: float = 1
     version: str = ENGINE
 
 
-def fallback(length, reason):
-    return Transition("Short fade", reason, 1.2, None, length - 1.2, 0)
+def fallback(a, b, end, entry, reason):
+    return Transition(
+        "Short fade",
+        reason,
+        FADE,
+        None,
+        end - FADE,
+        entry,
+        end,
+        max(0, a.end - end),
+        max(0, entry - b.start),
+    )
 
 
 def reliable(s: Section):
@@ -40,36 +54,58 @@ def reliable(s: Section):
 
 
 def plan(
-    a: Analysis, b: Analysis, length_a: float, length_b: float, tolerance: float = 0.03
+    a: Analysis,
+    b: Analysis,
+    length_a: float,
+    length_b: float,
+    tolerance: float = 0.03,
+    *,
+    end: float | None = None,
+    entry: float | None = None,
 ) -> Transition:
+    validate(length_a, length_b, end, entry, tolerance)
+
+    def fade(reason):
+        return fallback(a, b, length_a if end is None else end, entry or 0, reason)
+
     out, intro = a.outro, b.intro
+    if (
+        out.ambiguous
+        or intro.ambiguous
+        or (
+            out.bpm
+            and intro.bpm
+            and 1.9 <= max(out.bpm, intro.bpm) / min(out.bpm, intro.bpm) <= 2.1
+        )
+    ):
+        return fade("Possible half or double tempo. Both tempos stay unchanged.")
     if not (reliable(out) and reliable(intro)):
-        return fallback(length_a, "Uncertain beat or bar position. Both tempos stay unchanged.")
+        return fade("Uncertain beat or bar position. Both tempos stay unchanged.")
     tempo = (out.bpm + intro.bpm) / 2
     rates = tempo / out.bpm, tempo / intro.bpm
     if max(abs(r - 1) for r in rates) > tolerance:
-        return fallback(
-            length_a, "Tempo gap exceeds the stretch limit. Both tempos stay unchanged."
-        )
-    size_a, size_b = 16 * 60 / out.bpm, 16 * 60 / intro.bpm
-    cue = min(out.bars, key=lambda t: abs(t + size_a - length_a))
-    head = min(intro.bars, key=lambda t: abs(t - b.start))
-    if (
-        abs(cue + size_a - length_a) > 0.08
-        or abs(head - b.start) > 0.06
-        or cue < CONTEXT
-        or length_b - b.start - size_b < CONTEXT
-    ):
-        return fallback(length_a, "A four-bar blend could cut music. Keeping both song boundaries.")
+        return fade("Tempo gap exceeds the stretch limit. Both tempos stay unchanged.")
+    cue = select(candidates(a, b, length_a, length_b), b, end, entry)
+    if cue is None:
+        if end is not None or entry is not None:
+            return fade(
+                "No steady four-bar blend at these cues. Keeping your edit at native tempo."
+            )
+        return fade("No steady four-bar blend preserves both boundaries. Keeping the full songs.")
     if not available():
-        return fallback(length_a, "Rubber Band is unavailable. Both tempos stay unchanged.")
+        return fade("Rubber Band is unavailable. Both tempos stay unchanged.")
+    stop = cue.end if end is None else end
+    start = cue.entry if entry is None else entry
     return Transition(
         "Beat matched",
         "Steady downbeats and close tempos allow a four-bar blend.",
-        16 * 60 / tempo,
+        BEATS * 60 / tempo,
         tempo,
-        cue,
-        b.start,
+        cue.exit,
+        start,
+        stop,
+        max(0, a.end - stop),
+        max(0, start - b.start),
         *rates,
     )
 
@@ -142,25 +178,35 @@ def render(
     directory,
     tolerance=0.03,
     *,
+    end=None,
+    entry=None,
     checkpoint=lambda: None,
     max_bytes=None,
 ):
     checkpoint()
-    p = plan(analysis_a, analysis_b, len(a) / RATE, len(b) / RATE, tolerance)
+    length_a, length_b = len(a) / RATE, len(b) / RATE
+    p = plan(analysis_a, analysis_b, length_a, length_b, tolerance, end=end, entry=entry)
     beats_a, beats_b = analysis_a.outro.beats, analysis_b.intro.beats
     if p.tempo:
         lo = round((p.exit - CONTEXT) * RATE)
-        entry = round(p.entry * RATE)
-        hi = entry + round((CONTEXT + p.overlap * p.rate_b) * RATE)
+        start, stop = round(p.entry * RATE), round(p.end * RATE)
+        hi = start + round((CONTEXT + p.overlap * p.rate_b) * RATE)
         try:
-            stretched_a = stretch(a[lo:], p.rate_a, False)
+            stretched_a = stretch(a[lo:stop], p.rate_a, False)
             checkpoint()
-            stretched_b = stretch(b[entry:hi], p.rate_b, True)
+            stretched_b = stretch(b[start:hi], p.rate_b, True)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-            p = fallback(len(a) / RATE, "Stretch verification failed. Both tempos stay unchanged.")
+            p = fallback(
+                analysis_a,
+                analysis_b,
+                p.end,
+                p.entry,
+                "Stretch verification failed. Both tempos stay unchanged.",
+            )
     if not p.tempo:
-        lo = max(0, len(a) - 14 * RATE)
-        hi = min(len(b), 14 * RATE)
+        start, stop = round(p.entry * RATE), round(p.end * RATE)
+        lo = max(0, stop - 14 * RATE)
+        hi = min(len(b), start + 14 * RATE)
     checkpoint()
     left, right = balance(a[lo:]), balance(b[:hi])
     unwarped = [t - lo / RATE for t in beats_a]
@@ -173,12 +219,38 @@ def render(
         ]
         smart = clip(balance(stretched_a), balance(stretched_b), p.overlap, time_a, time_b)
     else:
-        smart = clip(left, right, p.overlap, unwarped, beats_b)
+        smart = clip(
+            balance(a[lo:stop]),
+            balance(b[start:hi]),
+            p.overlap,
+            [t for t in unwarped if t < (stop - lo) / RATE],
+            [t - p.entry for t in beats_b],
+        )
     # Stereo PCM16 WAVs have four bytes per frame and a 44-byte header each.
     if max_bytes is not None and sum(44 + 4 * len(x[0]) for x in (original, smart)) > max_bytes:
         raise ValueError("Previews exceed the session workspace. Try a shorter transition.")
     checkpoint()
-    result = {"plan": asdict(p)}
+    options = candidates(analysis_a, analysis_b, length_a, length_b)
+    result = {
+        "plan": asdict(p),
+        "settings": {"end": end, "entry": entry, "tolerance": tolerance},
+        "cues": {
+            "ends": list(dict.fromkeys(c.end for c in options)),
+            "entries": list(dict.fromkeys(c.entry for c in options)),
+            "last_sound": analysis_a.end,
+            "first_sound": analysis_b.start,
+            "confidence": [
+                {
+                    "tempo": s.tempo_confidence,
+                    "phase": s.phase_confidence,
+                    "bar": s.bar_confidence,
+                    "missing": s.missing,
+                    "ambiguous": s.ambiguous,
+                }
+                for s in (analysis_a.outro, analysis_b.intro)
+            ],
+        },
+    }
     headroom = min(1, 0.89 / max(np.max(np.abs(original[0])), np.max(np.abs(smart[0]))))
     meter = pyln.Meter(RATE)
     levels = [meter.integrated_loudness(item[0]) for item in (original, smart)]

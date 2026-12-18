@@ -1,19 +1,17 @@
 # Relay progress
 
-**December 18, 2026 · Milestone 1, day 2 of 4 complete.** The [two-track studio](README.md) supports cancellable local imports and session deletion. [Daily report](docs/reports/day-02.md) · [20-day plan](docs/ROADMAP.md)
+**December 18, 2026 · Day 03 complete.** The [studio](README.md) now searches four-bar phrases and offers manual cue and tempo controls. [Daily report](docs/reports/day-03.md) · [20-day plan](docs/ROADMAP.md)
 
 ## Verified today
 
-- Added per-file progress, warnings and errors, queue and disk limits, cancellation, and a **Sessions** window for local cleanup. Restart recovery preserves completed sessions. Running jobs stop between processing steps.
-- Passed 41 Python tests, 2 frontend unit tests, both linters, TypeScript, production build and 3 Edge tests. Covered partial writes, storage failures, legacy records, resampling, cancellation, retry, deletion and playback. Edge uses isolated test audio and needs port 8000 free.
-- The four-bar demo still measured 1.47 ms median absolute error across 16 drum attacks with no misses. Only synthetic audio has been tested. No model is active.
-- Use `feature/relay-studio` for ongoing work and `milestone/01` for the M1 checkpoint. The [Day 01 report](docs/reports/day-01.md) records the first clean install.
+- Passed 51 Python tests, 3 frontend tests, 4 Edge workflows, both linters, TypeScript and production build. The generated mix retained all 16 attacks with 1.47 ms median error.
+- Verified manual source edits and resets, half/double ambiguity handling, missing beats and preservation of the original boundaries. The test server uses port 18000. Restart older studio servers for the new controls.
 
 ## Resume here
 
-**Day 03 · December 19 at 19:00 Taipei.** Start in `tests/dsp` with missing beats, pickups, half/double tempo and unsafe stretch cases. Refine intro/outro confidence in `apps/api/relay/audio/analysis.py`. Search cue alternatives in the boundary windows, preserve musical material by default, and expose cue overrides and tempo tolerance. Keep cancellation and preview limits intact. Write the initial report before review, fixes and retesting.
+**Day 04 · Milestone 1.** Start in `tests/dsp/test_demo.py`. Verify independent rendered timing and latency, stereo, loudness, boundaries and fallback. Recheck transport and import from a clean Windows checkout, then publish results and a listening checklist.
 
-Milestone 1 still needs cue search and overrides, ambiguity checks and the full acceptance run. Subsequent milestones cover ordering, studio controls and full export, preference learning, and evaluation.
+Only synthetic audio has been evaluated. No model is active. Continue on `feature/relay-studio`. Write the initial implementation report before review, fixes and retesting.
 
 ## Launch
 

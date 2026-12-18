@@ -5,16 +5,16 @@ export default defineConfig({
   timeout: 120000,
   webServer: {
     command:
-      'uv run --locked uvicorn relay.main:app --app-dir apps/api --loop asyncio:SelectorEventLoop --host 127.0.0.1 --port 8000',
+      'uv run --locked uvicorn relay.main:app --app-dir apps/api --loop asyncio:SelectorEventLoop --host 127.0.0.1 --port 18000',
     cwd: '../..',
-    url: 'http://127.0.0.1:8000/api/health',
+    url: 'http://127.0.0.1:18000/api/health',
     reuseExistingServer: false,
-    env: { RELAY_DATA: resolve(import.meta.dirname, '../../.relay/test-audio') },
+    env: { RELAY_DATA: resolve(import.meta.dirname, '../../.relay/test-audio'), RELAY_PORT: '18000' },
     timeout: 90000,
   },
   expect: { timeout: 8000 },
   use: {
-    baseURL: 'http://127.0.0.1:8000',
+    baseURL: 'http://127.0.0.1:18000',
     channel: 'msedge',
     viewport: { width: 1440, height: 900 },
   },

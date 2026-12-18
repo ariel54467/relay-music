@@ -7,21 +7,25 @@ from threading import BoundedSemaphore
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .audio.mix import ENGINE
 from .audio.stretch import available
-from .jobs import MIB, FileResult, Job, JobQueue, Library
+from .jobs import MIB, FileResult, Job, JobQueue, Library, Settings
 
 BASE = Path(__file__).resolve().parents[3]
 DATA = Path(os.getenv("RELAY_DATA", BASE / ".relay" / "audio")).resolve()
 LIMIT = int(os.getenv("RELAY_FILE_MB", "48")) * MIB
 DISK_LIMIT = int(os.getenv("RELAY_DISK_MB", "512")) * MIB
 MAX_JOBS = int(os.getenv("RELAY_MAX_JOBS", "3"))
-ORIGINS = {f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (5173, 8000)}
+ORIGINS = {
+    f"http://{host}:{port}"
+    for host in ("localhost", "127.0.0.1")
+    for port in (5173, int(os.getenv("RELAY_PORT", "8000")))
+}
 
 
 @asynccontextmanager
@@ -78,9 +82,9 @@ NOT_FOUND = {404: {"description": "Session or job no longer exists."}}
 
 
 @app.post("/api/demo", response_model=Job, responses=ADMISSION_ERRORS)
-def demo():
+def demo(settings: Annotated[Settings, Query()]):
     """Generate or reuse the two original tracks rendered with this engine."""
-    return app.state.jobs.demo()
+    return app.state.jobs.demo(settings)
 
 
 @app.post(
@@ -89,6 +93,7 @@ def demo():
     responses={**ADMISSION_ERRORS, 413: {"description": "Empty file or upload too large."}},
 )
 def tracks(
+    settings: Annotated[Settings, Query()],
     files: Annotated[
         list[UploadFile],
         File(description="Two authorized WAV, MP3 or FLAC files in playback order"),
@@ -113,7 +118,7 @@ def tracks(
             {"detail": "Check the selected files.", "files": [f.model_dump() for f in results]},
             413,
         )
-    return app.state.jobs.submit(results, files)
+    return app.state.jobs.submit(results, files, settings=settings)
 
 
 @app.get("/api/jobs/{job_id}", response_model=Job, responses=NOT_FOUND)

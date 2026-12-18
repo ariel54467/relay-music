@@ -48,6 +48,18 @@ class FileResult(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
+class Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    tolerance: float = Field(
+        default=0.03, ge=0, le=0.05, description="Maximum fractional tempo change per source"
+    )
+    end: float | None = Field(default=None, gt=0, description="Last outgoing source second to keep")
+    entry: float | None = Field(
+        default=None, ge=0, le=30, description="First incoming source second to keep"
+    )
+
+
 class Job(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={
@@ -70,6 +82,7 @@ class Job(BaseModel):
     status: Status
     message: str
     files: list[FileResult] = Field(default_factory=list)
+    settings: Settings = Field(default_factory=Settings)
     result: dict | None = None
 
 
@@ -201,13 +214,16 @@ class JobQueue:
                 limit_bytes=self.disk_limit,
             )
 
-    def demo(self):
+    def demo(self, settings: Settings):
         with self.condition, self.database() as db:
             row = db.execute(
                 "SELECT body FROM jobs WHERE demo=1 AND version=? "
+                "AND coalesce(json_extract(body, '$.settings.tolerance'), 0.03)=? "
+                "AND json_extract(body, '$.settings.end') IS ? "
+                "AND json_extract(body, '$.settings.entry') IS ? "
                 "AND json_extract(body, '$.status') IN ('ready','queued','running') "
                 "ORDER BY rowid DESC LIMIT 1",
-                (ENGINE,),
+                (ENGINE, settings.tolerance, settings.end, settings.entry),
             ).fetchone()
             if row:
                 job = self.read_job(row[0])
@@ -219,9 +235,17 @@ class JobQueue:
                     )
                 ):
                     return job
-            return self.submit([FileResult(name="Afterglow"), FileResult(name="Nightfall")])
+            return self.submit(
+                [FileResult(name="Afterglow"), FileResult(name="Nightfall")], settings=settings
+            )
 
-    def submit(self, files: list[FileResult], uploads: list[UploadFile] | None = None):
+    def submit(
+        self,
+        files: list[FileResult],
+        uploads: list[UploadFile] | None = None,
+        *,
+        settings: Settings,
+    ):
         with self.condition:
             if self.closing or len(self.active) >= self.max_jobs:
                 raise HTTPException(429, "Render queue full. Try again shortly.")
@@ -234,7 +258,13 @@ class JobQueue:
                     507,
                     f"Relay needs {reservation / MIB:.1f} MiB free. Delete a session or raise RELAY_DISK_MB.",
                 )
-            job = Job(id=uuid4(), status="queued", message="Waiting for audio worker", files=files)
+            job = Job(
+                id=uuid4(),
+                status="queued",
+                message="Waiting for audio worker",
+                files=files,
+                settings=settings,
+            )
             task = Task(job, uploads is None, reservation)
             directory = self.root / str(job.id)
             try:
@@ -415,7 +445,12 @@ class JobQueue:
             raise ValueError(" ".join(errors))
         self.progress(task, "Rendering both previews")
         result = render(
-            *signals, *analyses, directory, checkpoint=task.checkpoint, max_bytes=WORKSPACE
+            *signals,
+            *analyses,
+            directory,
+            checkpoint=task.checkpoint,
+            max_bytes=WORKSPACE,
+            **job.settings.model_dump(),
         )
         for mode in ("smart", "original"):
             result[mode]["url"] = f"/api/audio/{job.id}/{mode}"

@@ -1,0 +1,99 @@
+"""Search complete four-bar regions near the two natural boundaries."""
+
+from dataclasses import dataclass
+from math import isfinite
+
+from .analysis import Analysis, Section
+from .stretch import CONTEXT
+
+WINDOW = 30.0
+BEATS = 16
+SNAP = 0.025
+EDIT_EPSILON = 0.012
+FADE = 1.2
+
+
+@dataclass(frozen=True)
+class Candidate:
+    exit: float
+    end: float
+    entry: float
+    support: float
+    sustain: float
+    skipped_out: float
+    skipped_in: float
+
+
+def validate(length_a, length_b, end, entry, tolerance):
+    if not isfinite(tolerance) or not 0 <= tolerance <= 0.05:
+        raise ValueError("Set a tempo limit between 0% and 5%.")
+    if end is not None and not max(length_a - WINDOW, CONTEXT + FADE) <= end <= length_a:
+        raise ValueError("Choose an outgoing end within the final 30 s with room for a fade.")
+    if entry is not None and not 0 <= entry <= min(WINDOW, length_b - CONTEXT - FADE):
+        raise ValueError("Choose an incoming start within the first 30 s with room for a fade.")
+
+
+def regions(section: Section, length: float, edge: float, outgoing: bool):
+    if not section.bpm:
+        return
+    span = BEATS * 60 / section.bpm
+    for bar in section.bars:
+        point = bar + span if outgoing else bar
+        if outgoing:
+            if bar < max(length - WINDOW, CONTEXT) or point > length + SNAP:
+                continue
+            if abs(point - length) <= SNAP:
+                point = length
+        else:
+            if abs(point - edge) <= SNAP:
+                point = edge
+            if point + span > min(WINDOW + SNAP, length - CONTEXT):
+                continue
+        first = section.beats.index(bar)
+        if first + BEATS > len(section.beats):
+            continue
+        window = slice(first, first + BEATS)
+        support = sum(section.supported[window]) / BEATS if section.supported else 1.0
+        if support < 0.875:
+            continue
+        sustain = sum(section.sustain[window]) / BEATS
+        yield bar, point, support, sustain
+
+
+def candidates(a: Analysis, b: Analysis, length_a: float, length_b: float):
+    """Rank legal edits, keeping musical skips as the primary cost."""
+    tails = list(regions(a.outro, length_a, a.end, True))
+    heads = list(regions(b.intro, length_b, b.start, False))
+    pairs = [
+        Candidate(
+            bar, end, entry, min(sa, sb), ea * eb, max(0, a.end - end), max(0, entry - b.start)
+        )
+        for bar, end, sa, ea in tails
+        for _, entry, sb, eb in heads
+    ]
+    return sorted(
+        pairs,
+        key=lambda c: (
+            c.skipped_out + c.skipped_in,
+            -c.support,
+            c.sustain,
+            length_a - c.end + c.entry,
+        ),
+    )
+
+
+def select(options, b, end=None, entry=None):
+    for cue in options:
+        # Automatic mode may trim quiet samples. A deliberate edit may remove music.
+        if end is None:
+            if cue.skipped_out > 0:
+                continue
+        elif abs(cue.end - end) > EDIT_EPSILON:
+            continue
+        if entry is None:
+            if cue.entry != b.start:
+                continue
+        elif abs(cue.entry - entry) > EDIT_EPSILON:
+            continue
+        return cue
+    return None

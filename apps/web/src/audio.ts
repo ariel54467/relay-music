@@ -8,15 +8,35 @@ export type Clip = {
   beats: number[][]
 }
 export type Track = { name: string; duration: number; bpm: number | null; warnings: string[] }
+export type Settings = { tolerance: number; end: number | null; entry: number | null }
+export const defaultSettings: Settings = { tolerance: 0.03, end: null, entry: null }
+export type Confidence = {
+  tempo: number
+  phase: number
+  bar: number
+  missing: number
+  ambiguous: boolean
+}
 export type Pair = Record<Mode, Clip> & {
   demo: boolean
   tracks: Track[]
+  settings: Settings
+  cues: {
+    ends: number[]
+    entries: number[]
+    first_sound: number
+    last_sound: number
+    confidence: Confidence[]
+  }
   plan: {
     method: string
     reason: string
     tempo: number | null
     exit: number
     entry: number
+    end: number
+    skipped_out: number
+    skipped_in: number
     rate_a: number
     rate_b: number
   }
@@ -86,14 +106,24 @@ export function relative(t: number) {
   return (t < -0.05 ? '−' : '+') + Math.abs(t).toFixed(1) + 's'
 }
 
+export function cueQuery(settings: Settings) {
+  const params = new URLSearchParams()
+  if (settings.tolerance !== defaultSettings.tolerance)
+    params.set('tolerance', String(settings.tolerance))
+  if (settings.end !== null) params.set('end', String(settings.end))
+  if (settings.entry !== null) params.set('entry', String(settings.entry))
+  return params.size ? '?' + params : ''
+}
+
 export async function loadPair(
   files: File[] | null,
   signal: AbortSignal,
   report: (job: Job) => void,
+  settings = defaultSettings,
 ) {
   const body = new FormData()
   files?.forEach((file) => body.append('files', file))
-  let response = await fetch(files ? '/api/tracks' : '/api/demo', {
+  let response = await fetch((files ? '/api/tracks' : '/api/demo') + cueQuery(settings), {
     method: 'POST',
     body: files ? body : undefined,
     signal,

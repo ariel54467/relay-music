@@ -20,6 +20,12 @@ Open [the local studio](http://127.0.0.1:8000). The first load synthesizes **Aft
 
 After upload, check progress for each file or press **Cancel job**. Queued work stops immediately. A running job finishes its current audio step before cleanup. A failed or cancelled import leaves the previous pair available. Open **Sessions** (the drive icon on narrow screens) to see storage use, cancel a background job or delete a session. Deletion removes both previews and the record, including filenames and hashes. It leaves your source files and downloaded copies intact.
 
+### Edit a transition
+
+Click **Edit cues** beside the two track names. Set the last source second to keep from the outgoing song and the first to play from the incoming song. Choose a suggested bar or type a time. The dialog estimates how much music the edit removes. **Auto** preserves detected music. **Render preview** makes the edit audible and keeps the original cut at the natural boundaries. To undo it, choose **Reset cues** and render again.
+
+The tempo slider limits each track to a change of 0–5% in either direction. Try 0% on the demo to hear the native-tempo fallback. The default is 3%. For local files the browser keeps the selected file handles in this tab and resubmits the pair to the loopback service for each edit. The current pair stays available if a new render fails. Reloading the page returns to the demo.
+
 The generated pair has no external samples. No GPU, streaming account or API key is needed. Initial installation downloads dependencies. With the build and environment in place, restart using
 
 ```powershell
@@ -41,7 +47,9 @@ flowchart LR
     W --> U
 ```
 
-The CPU worker analyzes separate 30-second intro and outro windows. It compares four possible accent positions and estimates tempo from interbeat intervals. For a compatible pair, FFmpeg runs Rubber Band with linked stereo channels. A two-second tempo ramp borders the overlap. Equal-power gains blend the sources, then a shared gain keeps both previews below full scale. If confidence is weak, stretching fails or the change exceeds 3%, the player explains the short unwarped fade.
+The CPU worker analyzes separate 30-second intro and outro windows. It compares four possible accent positions and estimates tempo from interbeat intervals. Missing beats lower the tempo score. Phase confidence measures timing scatter and bar confidence measures the gap between competing accent patterns. These are heuristics. Relay searches complete four-bar regions, requiring onset support for at least 14 of 16 positions. It prioritizes retaining music, then stronger beat support and less simultaneous sustained energy.
+
+For a compatible pair, FFmpeg runs Rubber Band with linked stereo channels. A two-second tempo ramp borders the overlap. Equal-power gains blend the sources, then a shared gain keeps both previews below full scale. If tempo is ambiguous, bar evidence is weak, stretching fails or the change exceeds the selected limit, the player explains the short unwarped fade.
 
 The original cut preserves the natural ending and opening. The smart excerpt is shorter because the songs overlap and opening silence can be trimmed. Both include surrounding context. Waveform peaks come from the rendered layers. Beat lines are estimates. The clock above the waveform is relative to the transition.
 
@@ -60,7 +68,7 @@ These are measurements on two deterministic 4/4 instrumentals. The [audio tests]
 
 ## Development and checks
 
-Run these commands from the repository root. The browser tests use Microsoft Edge and the production build. Leave port 8000 free so Playwright can start its own server with isolated data in `.relay/test-audio`. For live UI changes, run `npm.cmd --prefix apps/web run dev` in another terminal alongside the API.
+Run these commands from the repository root. The browser tests use Microsoft Edge and the production build. Playwright starts its own server on port 18000 with isolated data in `.relay/test-audio`. For live UI changes, run `npm.cmd --prefix apps/web run dev` in another terminal alongside the API.
 
 ```powershell
 uv sync --locked
@@ -89,7 +97,9 @@ The disk budget covers Relay's session audio. Leave additional free space for SQ
 
 ## Scope and privacy
 
-This first slice renders two short previews. Playlist optimization, editable cues, full-length export and preference learning are [planned](docs/ROADMAP.md). The 4/4 assumption favors steady instrumental recordings. Musical quality needs listening tests.
+Both `POST /api/demo` and `POST /api/tracks` accept optional query parameters. For example, `/api/demo?end=46&entry=2.3&tolerance=0.03` keeps the first 46 seconds of the outgoing source and starts the incoming source at 2.3 seconds. Omit either time for automatic selection. Use a decimal fraction for tolerance.
+
+This first slice renders two short previews. Playlist optimization, full-length export and preference learning are [planned](docs/ROADMAP.md). The 4/4 assumption favors steady instrumental recordings. Musical quality needs listening tests.
 
 Use files you have permission to process. Audio stays on the loopback service. The worker removes input copies after processing. Rendered excerpts and job metadata stay in the local library until deleted. To clear the entire library, stop the server with Ctrl+C, then remove its dedicated data directory. Do not expose this development server to a network.
 

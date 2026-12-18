@@ -17,6 +17,7 @@ import {
   Play,
   RotateCcw,
   SkipBack,
+  SlidersHorizontal,
   Sparkles,
   Upload,
   Volume2,
@@ -32,8 +33,10 @@ import {
   type Job,
   type Mode,
   type Pair,
+  type Settings,
 } from './audio'
 import Artwork from './Artwork'
+import CueEditor from './CueEditor'
 import Sessions from './Sessions'
 import '@fontsource-variable/manrope'
 import './style.css'
@@ -42,6 +45,8 @@ function Studio() {
   const [pair, setPair] = useState<Pair & { id: string }>()
   const [job, setJob] = useState<Job>()
   const [sessions, setSessions] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const sources = useRef<File[] | null>(null)
   const [failures, setFailures] = useState<FileResult[]>([])
   const [cancelling, setCancelling] = useState(false)
   const [cancelled, setCancelled] = useState(false)
@@ -64,7 +69,7 @@ function Studio() {
   const title =
     !pair && !busy ? 'No tracks loaded' : pair?.demo === false ? 'Local pair' : 'Night drive'
 
-  const load = useCallback(async (files: File[] | null) => {
+  const load = useCallback(async (files: File[] | null, settings?: Settings) => {
     setCancelled(false)
     setFailures([])
     if (files && files.length !== 2) {
@@ -81,10 +86,15 @@ function Studio() {
     setCancelling(false)
     setError('')
     try {
-      const data = await loadPair(files, task.signal, (progress) => {
-        setMessage(progress.message)
-        setJob(progress)
-      })
+      const data = await loadPair(
+        files,
+        task.signal,
+        (progress) => {
+          setMessage(progress.message)
+          setJob(progress)
+        },
+        settings,
+      )
       if (task.signal.aborted) return
       if (!data) {
         setCancelled(true)
@@ -92,6 +102,7 @@ function Studio() {
       }
       setMode('smart')
       setTime(0)
+      sources.current = files
       setPair(data)
     } catch (e) {
       if (!task.signal.aborted) {
@@ -209,6 +220,7 @@ function Studio() {
     function key(e: KeyboardEvent) {
       if (
         sessions ||
+        editing ||
         busy ||
         (e.target instanceof HTMLElement && e.target.closest('button,input,a,select,textarea'))
       )
@@ -224,7 +236,7 @@ function Studio() {
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [toggle, sessions, busy])
+  }, [toggle, sessions, editing, busy])
 
   return (
     <>
@@ -282,12 +294,23 @@ function Studio() {
           </div>
         </div>
       </header>
+      {editing && pair && (
+        <CueEditor
+          pair={pair}
+          onClose={() => setEditing(false)}
+          onApply={(settings) => {
+            setEditing(false)
+            void load(sources.current, settings)
+          }}
+        />
+      )}
       {sessions && (
         <Sessions
           current={pair?.id}
           onClose={() => setSessions(false)}
           onDelete={(deleted) => {
             if (deleted.id === pair?.id) {
+              sources.current = null
               setPair(undefined)
               setTime(0)
             }
@@ -413,6 +436,17 @@ function Studio() {
                 <ArrowRight />
                 <span title={pair.tracks[1].name}>{pair.tracks[1].name}</span>
                 <small className="ml-auto">{clock(clip.duration)} preview</small>
+                <button
+                  className="edit-cues"
+                  disabled={busy || !pair.cues}
+                  title={pair.cues ? 'Edit cues' : 'Restart the local server to enable cue edits.'}
+                  onClick={() => {
+                    media.current?.pause()
+                    setEditing(true)
+                  }}
+                >
+                  <SlidersHorizontal /> Edit cues
+                </button>
               </div>
             )}
             <div className="timeline">
@@ -523,9 +557,22 @@ function Studio() {
                       {smart
                         ? plan.reason
                         : 'Natural ending followed by the full opening, with no overlap or tempo change.'}
-                      {smart && plan.entry > 0
-                        ? ' ' + plan.entry.toFixed(2) + 's of opening silence removed.'
-                        : ''}
+                      {smart &&
+                        plan.entry > plan.skipped_in + 0.005 &&
+                        ' ' +
+                          (plan.entry - plan.skipped_in).toFixed(2) +
+                          's of opening silence removed.'}
+                      {smart &&
+                        pair.tracks[0].duration - plan.end - plan.skipped_out > 0.005 &&
+                        ' ' +
+                          (pair.tracks[0].duration - plan.end - plan.skipped_out).toFixed(2) +
+                          's of ending silence removed.'}
+                      {smart && plan.skipped_in + plan.skipped_out > 0 && (
+                        <span className="skip">
+                          Music skipped · {plan.skipped_out.toFixed(2)}s from the ending ·{' '}
+                          {plan.skipped_in.toFixed(2)}s from the opening
+                        </span>
+                      )}
                     </p>
                   </div>
                 </div>

@@ -321,6 +321,66 @@ h3,
   font-size: 12px;
   white-space: nowrap;
 }
+.edit-cues {
+  flex-shrink: 0;
+  padding: 5px 9px;
+  background: #292b30;
+  font-size: 12px;
+}
+.cues > p {
+  margin: 8px 0 12px;
+}
+.cues fieldset {
+  padding: 15px 0;
+  min-width: 0;
+  border-top: 1px solid var(--edge);
+}
+.cues fieldset:last-of-type {
+  border-bottom: 1px solid var(--edge);
+  margin-bottom: 15px;
+}
+.cues label {
+  font-size: 14px;
+}
+.cues input[type='number'] {
+  width: 110px;
+  background: #101114;
+  border: 1px solid #44464e;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.cues input[type='range'] {
+  width: 100%;
+  margin: 15px 0;
+}
+.cues .choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 11px 0 8px;
+}
+.choices button {
+  font-size: 12px;
+  background: #2b2d34;
+  padding: 5px 9px;
+}
+.choices button[aria-pressed='true'] {
+  color: var(--lime);
+  background: #2d3924;
+}
+.skip {
+  color: #ffcea5;
+  display: block;
+  margin-top: 4px;
+}
+.cues .skip {
+  margin: 2px 0 16px;
+}
+.cues button.primary {
+  color: #151b10;
+  padding: 10px 12px;
+}
 .timeline {
   position: relative;
   overflow: hidden;
@@ -724,6 +784,17 @@ input[type='range'] {
   }
 }
 @media (max-width: 570px) {
+  .pair {
+    gap: 6px;
+  }
+  .pair span {
+    font-size: 13px;
+  }
+  .edit-cues {
+    margin-left: auto;
+    gap: 5px;
+    padding: 6px;
+  }
   .library-button span {
     display: none;
   }
