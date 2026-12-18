@@ -34,6 +34,16 @@ def stretch(y: np.ndarray, rate: float, incoming: bool) -> np.ndarray:
     'rate' is target BPM / native BPM. FFmpeg command timestamps run on
     the source clock. Padding protects the entry transient and fade tail.
     """
+    # Long windows kept stereo transients aligned in the acceptance fixtures.
+    # Some FFmpeg builds truncate too much of the tail at particular rates.
+    for window in ("long", "standard"):
+        audio = _attempt(y, rate, incoming, window)
+        if audio is not None:
+            return audio
+    raise ValueError("Stretch output length outside tolerance.")
+
+
+def _attempt(y: np.ndarray, rate: float, incoming: bool, window: str) -> np.ndarray | None:
     pad = round(0.45 * RATE)
     padded = np.pad(y, ((pad, pad), (0, 0)))
     if incoming:
@@ -48,7 +58,8 @@ def stretch(y: np.ndarray, rate: float, incoming: bool) -> np.ndarray:
     chain = (
         "asetnsamples=n=512:p=0,asendcmd=c='"
         + ";".join(commands)
-        + f"',rubberband=tempo={first:.8f}:channels=together:transients=mixed"
+        + f"',rubberband=tempo={first:.8f}:channels=together"
+        + f":transients=mixed:phase=independent:window={window}"
     )
     fmt = ["-f", "f32le", "-ar", str(RATE), "-ac", "2"]
     result = subprocess.run(
@@ -77,8 +88,11 @@ def stretch(y: np.ndarray, rate: float, incoming: bool) -> np.ndarray:
         (len(y) / RATE - CONTEXT) / rate * RATE + RATE * (CONTEXT + (1 - rate) * RAMP / 2)
     )
     if abs(len(audio) - (before + length + round(pad / last))) > 0.09 * RATE:
-        raise ValueError("Stretch output length outside tolerance.")
-    return audio[before : before + length].copy()
+        return None
+    excerpt = audio[before : before + length]
+    if len(excerpt) != length or not np.isfinite(excerpt).all():
+        return None
+    return excerpt.copy()
 
 
 def y_bytes(samples):

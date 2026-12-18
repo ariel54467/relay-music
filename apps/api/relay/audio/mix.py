@@ -10,7 +10,7 @@ from .analysis import Analysis, Section
 from .cues import BEATS, FADE, candidates, select, validate
 from .stretch import CONTEXT, RAMP, available, stretch
 
-ENGINE = "relay-0.2.0"
+ENGINE = "relay-0.2.2"
 
 
 @dataclass(frozen=True)

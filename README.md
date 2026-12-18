@@ -59,14 +59,16 @@ The original cut preserves the natural ending and opening. The smart excerpt is 
 | --- | --- |
 | Local tempo, outgoing and incoming | 120.011 and 121.991 BPM |
 | Target and overlap | 121.001 BPM for 7.934 s |
-| Median absolute timing error on the final WAV | 1.47 ms over 16 drum hits, none missed |
+| Median absolute timing error on the final WAV | 1.48 ms over 16 drum hits, none missed |
 | Original vs smart duration | 28.681 s vs 20.426 s |
 | Integrated level | −22.175 LUFS on each preview |
-| Peak sample magnitude | 0.8900 original, 0.7652 smart |
+| Peak sample magnitude | 0.8900 original, 0.7817 smart |
 
-These are measurements on two deterministic 4/4 instrumentals. The [audio tests](tests/dsp/test_demo.py) detect drum attacks in the final PCM and compare them with the fixture timing. See the [listening notes and limitations](docs/reports/day-01.md) before extrapolating to other music.
+These are measurements on two deterministic 4/4 instrumentals. The [audio tests](tests/dsp/test_demo.py) detect drum attacks in the final PCM and compare them with the fixture timing. See [Milestone 1 results and listening checklist](docs/M1.md) for the stereo and fallback checks and limitations.
 
 ## Development and checks
+
+For the full M1 checks on a clean Windows checkout with Edge, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\check-m1.ps1`. This requires the FFmpeg Rubber Band filter. Normal playback supports a short fade when the filter is unavailable.
 
 Run these commands from the repository root. The browser tests use Microsoft Edge and the production build. Playwright starts its own server on port 18000 with isolated data in `.relay/test-audio`. For live UI changes, run `npm.cmd --prefix apps/web run dev` in another terminal alongside the API.
 

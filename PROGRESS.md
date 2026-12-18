@@ -1,17 +1,17 @@
 # Relay progress
 
-**December 18, 2026 · Day 03 complete.** The [studio](README.md) now searches four-bar phrases and offers manual cue and tempo controls. [Daily report](docs/reports/day-03.md) · [20-day plan](docs/ROADMAP.md)
+**December 18, 2026 · Day 04 complete.** Milestone 1 passed its [automated acceptance checks](docs/M1.md). [Daily report](docs/reports/day-04.md) · [20-day plan](docs/ROADMAP.md)
 
 ## Verified today
 
-- Passed 51 Python tests, 3 frontend tests, 4 Edge workflows, both linters, TypeScript and production build. The generated mix retained all 16 attacks with 1.47 ms median error.
-- Verified manual source edits and resets, half/double ambiguity handling, missing beats and preservation of the original boundaries. The test server uses port 18000. Restart older studio servers for the new controls.
+- The fresh Windows build passed 61 Python tests, 3 frontend tests, 4 Edge tests, lint, format, type and build checks.
+- Detected 16 of 16 drum attacks with 1.48 ms median and 5.48 ms maximum error. Independent stereo tests measured no skew on paired attacks. The native fade preserved source timing. Only synthetic audio was evaluated.
 
 ## Resume here
 
-**Day 04 · Milestone 1.** Start in `tests/dsp/test_demo.py`. Verify independent rendered timing and latency, stereo, loudness, boundaries and fallback. Recheck transport and import from a clean Windows checkout, then publish results and a listening checklist.
+**Day 05 · Milestone 2.** Begin with playlist matching tests in the web app. Accept explicit local selections and M3U/M3U8, show ambiguous and missing matches, preserve repeated occurrences, expose locks and add an awkward generated playlist of 4–6 tracks.
 
-Only synthetic audio has been evaluated. No model is active. Continue on `feature/relay-studio`. Write the initial implementation report before review, fixes and retesting.
+Keep the two-song demo and the M1 checkpoint intact. Continue on `feature/relay-studio`. Write the initial implementation report before review, fixes and retesting.
 
 ## Launch
 
