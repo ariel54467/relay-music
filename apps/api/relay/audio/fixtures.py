@@ -1,4 +1,6 @@
-"""Two original 24-bar electronic sketches, synthesized offline."""
+"""Original 24-bar electronic sketches, synthesized offline."""
+
+from dataclasses import dataclass
 
 import numpy as np
 import soundfile as sf
@@ -6,17 +8,39 @@ import soundfile as sf
 from . import RATE
 
 
+@dataclass(frozen=True)
+class Sketch:
+    name: str
+    bpm: int
+    root: int
+    seed: int
+
+
+CATALOG = (
+    Sketch("Afterglow", 120, 45, 209),
+    Sketch("Nightfall", 122, 40, 72),
+    Sketch("Overpass", 142, 42, 501),
+    Sketch("Low Tide", 98, 38, 407),
+    Sketch("Streetlights", 139, 47, 731),
+)
+DEMO_ORDER = (0, 2, 3, 4, 1)
+
+
 def hz(note):
     return 440 * 2 ** ((note - 69) / 12)
 
 
-def create(path, second: bool):
-    rng = np.random.default_rng(72 if second else 209)
-    beat = 60 / (122 if second else 120)
+def create(path, index: int):
+    sketch = CATALOG[index]
+    second = index % 2 == 1
+    rng = np.random.default_rng(sketch.seed)
+    beat = 60 / sketch.bpm
     delay = 0.32 if second else 0.0
-    root = 40 if second else 45
+    root = sketch.root
     chords = [(0, 3, 7, 10), (-4, 0, 3, 7), (-7, -4, 0, 3), (-2, 2, 5, 9)]
     motif = [7, 10, 14, 12, 7, 3, 5, 7] if second else [12, 7, 3, 5, 10, 7, 5, 3]
+    if index >= 2:
+        motif = motif[index:] + motif[:index]
     mix = np.zeros((round((delay + 96 * beat) * RATE), 2), dtype=np.float32)
 
     def add(at, signal, pan=0.0):

@@ -20,6 +20,12 @@ Open [the local studio](http://127.0.0.1:8000). The first load synthesizes **Aft
 
 After upload, check progress for each file or press **Cancel job**. Queued work stops immediately. A running job finishes its current audio step before cleanup. A failed or cancelled import leaves the previous pair available. Open **Sessions** (the drive icon on narrow screens) to see storage use, cancel a background job or delete a session. Deletion removes both previews and the record, including filenames and hashes. It leaves your source files and downloaded copies intact.
 
+### Preview a playlist
+
+Choose **Five-track demo** for a deliberately uneven order spanning 98–142 BPM. Or use **Import tracks** to select three or more files, or audio files together with one UTF-8 M3U/M3U8. The browser matches filenames case-insensitively and ignores directories and comments. It never opens manifest paths or fetches URLs. Choose a local replacement for each ambiguous, missing or non-local entry, or skip that occurrence. Repeats keep separate positions.
+
+Clear **Preserve order** to move songs. **Lock first** keeps the first track in place. Select **Preview** to render a track and its next neighbor. **Playlist order** reopens the list. Only the selected pair is sent to the local worker. The full selection and order stay in this tab until refresh or replacement. The limits are 200 files, 200 entries and a 1 MiB manifest. Automatic ordering and full-playlist rendering are future work.
+
 ### Edit a transition
 
 Click **Edit cues** beside the two track names. Set the last source second to keep from the outgoing song and the first to play from the incoming song. Choose a suggested bar or type a time. The dialog estimates how much music the edit removes. **Auto** preserves detected music. **Render preview** makes the edit audible and keeps the original cut at the natural boundaries. To undo it, choose **Reset cues** and render again.

@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .audio.fixtures import CATALOG, DEMO_ORDER
 from .audio.mix import ENGINE
 from .audio.stretch import available
 from .jobs import MIB, FileResult, Job, JobQueue, Library, Settings
@@ -85,6 +86,12 @@ NOT_FOUND = {404: {"description": "Session or job no longer exists."}}
 def demo(settings: Annotated[Settings, Query()]):
     """Generate or reuse the two original tracks rendered with this engine."""
     return app.state.jobs.demo(settings)
+
+
+@app.get("/api/demo/playlist")
+def demo_playlist():
+    """Five generated instrumentals with deliberately abrupt tempo changes."""
+    return [{"demo": i, "name": CATALOG[i].name, "bpm": CATALOG[i].bpm} for i in DEMO_ORDER]
 
 
 @app.post(

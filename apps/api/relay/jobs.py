@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .audio import RATE
 from .audio.analysis import analyze
 from .audio.decode import decode
-from .audio.fixtures import create
+from .audio.fixtures import CATALOG, create
 from .audio.mix import ENGINE, render
 
 MIB = 1024**2
@@ -50,6 +50,8 @@ class FileResult(BaseModel):
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    outgoing: int = Field(default=0, ge=0, lt=len(CATALOG))
+    incoming: int = Field(default=1, ge=0, lt=len(CATALOG))
 
     tolerance: float = Field(
         default=0.03, ge=0, le=0.05, description="Maximum fractional tempo change per source"
@@ -221,9 +223,18 @@ class JobQueue:
                 "AND coalesce(json_extract(body, '$.settings.tolerance'), 0.03)=? "
                 "AND json_extract(body, '$.settings.end') IS ? "
                 "AND json_extract(body, '$.settings.entry') IS ? "
+                "AND coalesce(json_extract(body, '$.settings.outgoing'), 0)=? "
+                "AND coalesce(json_extract(body, '$.settings.incoming'), 1)=? "
                 "AND json_extract(body, '$.status') IN ('ready','queued','running') "
                 "ORDER BY rowid DESC LIMIT 1",
-                (ENGINE, settings.tolerance, settings.end, settings.entry),
+                (
+                    ENGINE,
+                    settings.tolerance,
+                    settings.end,
+                    settings.entry,
+                    settings.outgoing,
+                    settings.incoming,
+                ),
             ).fetchone()
             if row:
                 job = self.read_job(row[0])
@@ -236,7 +247,8 @@ class JobQueue:
                 ):
                     return job
             return self.submit(
-                [FileResult(name="Afterglow"), FileResult(name="Nightfall")], settings=settings
+                [FileResult(name=CATALOG[i].name) for i in (settings.outgoing, settings.incoming)],
+                settings=settings,
             )
 
     def submit(
@@ -410,7 +422,7 @@ class JobQueue:
             source = directory / f"input-{i}"
             if task.demo:
                 source = source.with_suffix(".wav")
-                create(source, bool(i))
+                create(source, job.settings.incoming if i else job.settings.outgoing)
             item.status = "decoding"
             self.progress(task, f"Decoding file · {i + 1} of 2")
             try:
@@ -450,7 +462,7 @@ class JobQueue:
             directory,
             checkpoint=task.checkpoint,
             max_bytes=WORKSPACE,
-            **job.settings.model_dump(),
+            **job.settings.model_dump(include={"tolerance", "end", "entry"}),
         )
         for mode in ("smart", "original"):
             result[mode]["url"] = f"/api/audio/{job.id}/{mode}"

@@ -106,8 +106,12 @@ export function relative(t: number) {
   return (t < -0.05 ? '−' : '+') + Math.abs(t).toFixed(1) + 's'
 }
 
-export function cueQuery(settings: Settings) {
+export function cueQuery(settings: Settings, demo?: number[]) {
   const params = new URLSearchParams()
+  if (demo) {
+    params.set('outgoing', String(demo[0]))
+    params.set('incoming', String(demo[1]))
+  }
   if (settings.tolerance !== defaultSettings.tolerance)
     params.set('tolerance', String(settings.tolerance))
   if (settings.end !== null) params.set('end', String(settings.end))
@@ -120,10 +124,11 @@ export async function loadPair(
   signal: AbortSignal,
   report: (job: Job) => void,
   settings = defaultSettings,
+  demo?: number[],
 ) {
   const body = new FormData()
   files?.forEach((file) => body.append('files', file))
-  let response = await fetch((files ? '/api/tracks' : '/api/demo') + cueQuery(settings), {
+  let response = await fetch((files ? '/api/tracks' : '/api/demo') + cueQuery(settings, demo), {
     method: 'POST',
     body: files ? body : undefined,
     signal,

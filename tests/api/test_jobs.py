@@ -260,12 +260,26 @@ def test_demo_cache_includes_cue_settings(workspace, monkeypatch):
     monkeypatch.setattr(jobs.JobQueue, "process", process)
     with TestClient(main.app) as client:
         keys = []
-        for query in ("", "?end=40&entry=1", "?tolerance=0"):
+        for query in (
+            "",
+            "?end=40&entry=1",
+            "?tolerance=0",
+            "?outgoing=3&incoming=4",
+            "?outgoing=4&incoming=3",
+        ):
             job = client.post("/api/demo" + query).json()
             keys.append(job["id"])
             wait_for(client, job["id"], "ready")
             assert client.post("/api/demo" + query).json()["id"] == job["id"]
-        assert len(set(keys)) == 3
+        assert len(set(keys)) == 5
+        assert [f["name"] for f in job["files"]] == ["Streetlights", "Low Tide"]
         assert client.post("/api/demo").json()["id"] == keys[0]
-        for query in ("?tolerance=0.06", "?entry=-0.01", "?end=nan", "?unknown=1"):
+        for query in (
+            "?tolerance=0.06",
+            "?entry=-0.01",
+            "?end=nan",
+            "?unknown=1",
+            "?outgoing=-1",
+            "?incoming=5",
+        ):
             assert client.post("/api/demo" + query).status_code == 422

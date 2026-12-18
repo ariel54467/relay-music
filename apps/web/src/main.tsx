@@ -37,6 +37,8 @@ import {
 } from './audio'
 import Artwork from './Artwork'
 import CueEditor from './CueEditor'
+import PlaylistEditor from './PlaylistEditor'
+import { manifest, playlist, readSelection, type Playlist, type Selection } from './playlist'
 import Sessions from './Sessions'
 import '@fontsource-variable/manrope'
 import './style.css'
@@ -46,6 +48,8 @@ function Studio() {
   const [job, setJob] = useState<Job>()
   const [sessions, setSessions] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [draftList, setDraftList] = useState<Playlist>()
+  const [selection, setSelection] = useState<Selection>()
   const sources = useRef<File[] | null>(null)
   const [failures, setFailures] = useState<FileResult[]>([])
   const [cancelling, setCancelling] = useState(false)
@@ -66,10 +70,17 @@ function Studio() {
   const plan = pair?.plan
   const smart = mode === 'smart'
   const busy = Boolean(message)
-  const title =
-    !pair && !busy ? 'No tracks loaded' : pair?.demo === false ? 'Local pair' : 'Night drive'
+  const title = selection
+    ? pair?.demo
+      ? 'Cross town'
+      : 'Local playlist'
+    : !pair && !busy
+      ? 'No tracks loaded'
+      : pair?.demo === false
+        ? 'Local pair'
+        : 'Night drive'
 
-  const load = useCallback(async (files: File[] | null, settings?: Settings) => {
+  const load = useCallback(async (files: File[] | null, settings?: Settings, next?: Selection) => {
     setCancelled(false)
     setFailures([])
     if (files && files.length !== 2) {
@@ -94,6 +105,11 @@ function Studio() {
           setJob(progress)
         },
         settings,
+        next && !files
+          ? next.list.entries
+              .slice(next.index, next.index + 2)
+              .map((e) => next.list.sources[e.source!].demo!)
+          : undefined,
       )
       if (task.signal.aborted) return
       if (!data) {
@@ -103,6 +119,7 @@ function Studio() {
       setMode('smart')
       setTime(0)
       sources.current = files
+      setSelection(next)
       setPair(data)
     } catch (e) {
       if (!task.signal.aborted) {
@@ -116,6 +133,25 @@ function Studio() {
       }
     }
   }, [])
+
+  async function openPlaylist(files?: File[]) {
+    media.current?.pause()
+    setFailures([])
+    setError('')
+    setMessage('Reading playlist')
+    try {
+      if (files) setDraftList(await readSelection(files))
+      else {
+        const response = await fetch('/api/demo/playlist')
+        if (!response.ok) throw new Error('Restart the local server to load the five-track demo.')
+        setDraftList(playlist(await response.json()))
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not read playlist.')
+    } finally {
+      setMessage('')
+    }
+  }
 
   async function cancel() {
     if (!job) return
@@ -221,6 +257,7 @@ function Studio() {
       if (
         sessions ||
         editing ||
+        draftList ||
         busy ||
         (e.target instanceof HTMLElement && e.target.closest('button,input,a,select,textarea'))
       )
@@ -236,7 +273,7 @@ function Studio() {
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [toggle, sessions, editing, busy])
+  }, [toggle, sessions, editing, busy, draftList])
 
   return (
     <>
@@ -284,23 +321,38 @@ function Studio() {
               ref={picker}
               multiple
               type="file"
-              accept=".mp3,.flac,.wav"
-              aria-label="Choose two tracks"
+              accept=".mp3,.flac,.wav,.m3u,.m3u8"
+              aria-label="Choose tracks and an optional playlist"
               onChange={(e) => {
-                if (e.target.files?.length) void load(Array.from(e.target.files))
+                const files = Array.from(e.target.files ?? [])
+                if (files.length > 2 || files.some(manifest)) void openPlaylist(files)
+                else if (files.length) void load(files)
                 e.target.value = ''
               }}
             />
           </div>
         </div>
       </header>
+      {draftList && (
+        <PlaylistEditor
+          initial={draftList}
+          onClose={() => setDraftList(undefined)}
+          onSelect={(next) => {
+            setDraftList(undefined)
+            const chosen = next.list.entries
+              .slice(next.index, next.index + 2)
+              .map((e) => next.list.sources[e.source!])
+            void load(chosen[0].file ? chosen.map((s) => s.file!) : null, undefined, next)
+          }}
+        />
+      )}
       {editing && pair && (
         <CueEditor
           pair={pair}
           onClose={() => setEditing(false)}
           onApply={(settings) => {
             setEditing(false)
-            void load(sources.current, settings)
+            void load(sources.current, settings, selection)
           }}
         />
       )}
@@ -311,6 +363,7 @@ function Studio() {
           onDelete={(deleted) => {
             if (deleted.id === pair?.id) {
               sources.current = null
+              setSelection(undefined)
               setPair(undefined)
               setTime(0)
             }
@@ -365,7 +418,14 @@ function Studio() {
                 <ListMusic />
                 Playlist
               </h2>
-              <span className="micro">{pair ? '02' : '–'} TRACKS</span>
+              <span className="micro">
+                {selection
+                  ? String(selection.list.entries.length).padStart(2, '0')
+                  : pair
+                    ? '02'
+                    : '–'}{' '}
+                TRACKS
+              </span>
             </div>
             <div className="sleeve">
               <Artwork />
@@ -400,6 +460,20 @@ function Studio() {
               )}
             </div>
             <div className="mt-auto pt-5">
+              <button
+                className="secondary w-full order-button"
+                disabled={busy}
+                onClick={() => {
+                  media.current?.pause()
+                  if (selection) setDraftList(selection.list)
+                  else void openPlaylist()
+                }}
+              >
+                <ListMusic />
+                {selection
+                  ? 'Playlist order · ' + (selection.index + 1) + ' → ' + (selection.index + 2)
+                  : 'Five-track demo'}
+              </button>
               <button className="secondary w-full" disabled={busy} onClick={() => void load(null)}>
                 <RotateCcw />
                 {pair?.demo ? 'Reset demo' : 'Load demo'}
@@ -409,7 +483,7 @@ function Studio() {
                   ? pair
                     ? 'Job cancelled. Your previous pair is ready.'
                     : 'Job cancelled.'
-                  : 'Or import two MP3, WAV or FLAC files.'}
+                  : 'Import audio with an optional M3U or M3U8.'}
               </p>
             </div>
           </aside>
