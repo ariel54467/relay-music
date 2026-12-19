@@ -28,6 +28,12 @@ Select **Preview** to render just one adjacent pair, or choose **Score order** t
 
 On the five-track demo, the starting order scores 99.9/400 across four transitions. The suggested order scores 218.2/400 with Rubber Band available. Locking Afterglow first gives 197.0/400. Higher totals reflect the configured heuristics. They have not been tested against listener preferences. See [playlist planning and the local API](docs/planning.md).
 
+### Browse transitions
+
+The order dialog shows analysis progress for each source. Repeated appearances share the same file status. The player at the bottom of the dialog controls the current preview. Opening or closing the dialog leaves playback at its current position. Choosing a different pair loads a new preview, initially paused.
+
+After loading a pair, select any other transition in the sidebar or swipe across the list on narrow screens. With a transition or **Preview** button focused, use the arrow keys to browse, Home or End to jump, and Enter to load. With **Preserve order** cleared, Alt + ↑ or Alt + ↓ on a **Preview** button moves its outgoing song. On the main editor background, Space toggles playback and ← or → seeks two seconds. A failed preview keeps the previous pair and offers **Retry playlist**.
+
 ### Edit a transition
 
 Click **Edit cues** beside the two track names. Set the last source second to keep from the outgoing song and the first to play from the incoming song. Choose a suggested bar or type a time. The dialog estimates how much music the edit removes. **Auto** preserves detected music. **Render preview** makes the edit audible and keeps the original cut at the natural boundaries. To undo it, choose **Reset cues** and render again.

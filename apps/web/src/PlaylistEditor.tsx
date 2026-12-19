@@ -1,34 +1,77 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState, type RefObject } from 'react'
 import { ArrowDown, ArrowUp, ListMusic, Sparkles, X } from 'lucide-react'
-import { cancelJob, type Job } from './audio'
-import { move, planPlaylist, type Playlist, type Selection } from './playlist'
+import {
+  cancelJob,
+  clock,
+  ImportError,
+  type FileResult,
+  type Job,
+  type Mode,
+  type Pair,
+} from './audio'
+import {
+  focusTarget,
+  move,
+  planPlaylist,
+  usedSources,
+  type Playlist,
+  type Selection,
+} from './playlist'
+import PreviewControls from './PreviewControls'
 
 type Props = {
   initial: Playlist
+  current?: Selection
+  pair?: Pair
+  media: RefObject<HTMLAudioElement | null>
+  mode: Mode
+  playing: boolean
+  toggle: () => void
   onClose: () => void
   onSelect: (selection: Selection) => void
 }
 
-export default function PlaylistEditor({ initial, onClose, onSelect }: Props) {
+function PlaylistEditor({
+  initial,
+  current,
+  pair,
+  media,
+  mode,
+  playing,
+  toggle,
+  onClose,
+  onSelect,
+}: Props) {
   const [list, setList] = useState(initial)
   const dialog = useRef<HTMLDialogElement>(null)
   const controller = useRef<AbortController | null>(null)
   const [busy, setBusy] = useState(false)
   const [job, setJob] = useState<Job<unknown>>()
   const [error, setError] = useState('')
+  const [failures, setFailures] = useState<FileResult[]>([])
+  const preview = useRef<(HTMLButtonElement | null)[]>([])
   useEffect(() => {
     dialog.current?.showModal()
+    if (current?.list === initial) preview.current[current.index]?.focus()
     return () => controller.current?.abort()
-  }, [])
-  const { sources, entries, preserve, lockFirst, plan, before } = list
+  }, [initial, current])
+  const { sources, entries, preserve, lockFirst, plan, before, analysis } = list
+  const used = usedSources(list)
+  const selected =
+    current?.list.sources === sources
+      ? current.list.entries.slice(current.index, current.index + 2)
+      : null
+  const progress = job?.files.length ? job.files : failures
   function change(next: Playlist) {
     setError('')
+    setFailures([])
     setList({ ...next, plan: undefined, before: undefined })
   }
   async function analyze() {
     const task = new AbortController()
     controller.current = task
     setBusy(true)
+    setFailures([])
     setError('')
     try {
       const result = await planPlaylist(list, task.signal, setJob)
@@ -36,6 +79,7 @@ export default function PlaylistEditor({ initial, onClose, onSelect }: Props) {
       else setError('Planning cancelled. The order is unchanged.')
     } catch (e) {
       if (!task.signal.aborted) {
+        if (e instanceof ImportError) setFailures(e.results)
         setError(e instanceof Error ? e.message : 'Could not analyze the playlist.')
         setList({ ...list, analysis: undefined })
       }
@@ -69,6 +113,9 @@ export default function PlaylistEditor({ initial, onClose, onSelect }: Props) {
         {entries.length} tracks · {unresolved ? unresolved + ' unresolved' : 'Choose a transition'}
       </p>
       <p>Preview a track with the one below it. Scoring analyzes the whole list locally.</p>
+      <p className="keyboard-tip">
+        Use ↑ and ↓ on Preview, then Enter to load. Alt + ↑ or ↓ moves a track.
+      </p>
       {excluded > 0 && <p>{excluded} selected files outside this order.</p>}
       <fieldset disabled={busy} className="locks">
         <label>
@@ -131,102 +178,146 @@ export default function PlaylistEditor({ initial, onClose, onSelect }: Props) {
         )}
       </div>
       {error && <p role="alert">{error}</p>}
-      <fieldset disabled={busy} className="min-w-0">
-        <ol>
-          {entries.map((entry, i) => {
-            const source = entry.source === null ? undefined : sources[entry.source]
-            const name = source?.name ?? entry.name
-            const adjacent = i + 1 < entries.length
-            const edge = plan?.edges[i]
-            return (
-              <li key={entry.id}>
-                <div className="row">
-                  <span className="micro">{String(i + 1).padStart(2, '0')}</span>
-                  <div className="min-w-0 flex-1">
-                    <h3 title={name}>{name}</h3>
-                    {source?.bpm && <p>{source.bpm} BPM</p>}
-                    {source?.file && <p>{(source.file.size / 1024 ** 2).toFixed(1)} MiB</p>}
-                    {edge && (
-                      <p className="edge-score">
-                        {edge.method} · {edge.score.heuristic_out_of_100.toFixed(1)}/100
-                      </p>
+      <div className="playlist-items">
+        <fieldset disabled={busy} className="min-w-0">
+          <ol>
+            {entries.map((entry, i) => {
+              const source = entry.source === null ? undefined : sources[entry.source]
+              const name = source?.name ?? entry.name
+              const adjacent = i + 1 < entries.length
+              const edge = plan?.edges[i]
+              const meta =
+                entry.source === null
+                  ? undefined
+                  : analysis?.tracks[analysis.sources.indexOf(entry.source)]
+              const file = entry.source === null ? undefined : progress[used.indexOf(entry.source)]
+              const active = adjacent && selected?.[0] === entry && selected[1] === entries[i + 1]
+              return (
+                <li key={entry.id} className={active ? 'current-edge' : undefined}>
+                  <div className="row">
+                    <span className="micro">{String(i + 1).padStart(2, '0')}</span>
+                    <div className="min-w-0 flex-1">
+                      <h3 title={name}>{name}</h3>
+                      {file ? (
+                        <p className={file.error ? 'issue' : 'source-progress'}>
+                          {file.error ?? file.status}
+                        </p>
+                      ) : meta ? (
+                        <p>
+                          {meta.bpm ? meta.bpm.toFixed(1) + ' BPM · ' : ''}
+                          {clock(meta.duration)} · Ready
+                        </p>
+                      ) : source?.file ? (
+                        <p>{(source.file.size / 1024 ** 2).toFixed(1)} MiB</p>
+                      ) : (
+                        source?.bpm && <p>{source.bpm} BPM</p>
+                      )}
+                      {meta?.warnings.map((warning) => (
+                        <p className="issue" key={warning}>
+                          {warning}
+                        </p>
+                      ))}
+                      {edge && (
+                        <p className="edge-score">
+                          {edge.method} · {edge.score.heuristic_out_of_100.toFixed(1)}/100
+                        </p>
+                      )}
+                    </div>
+                    {!preserve && (
+                      <div className="flex">
+                        {[-1, 1].map((d) => (
+                          <button
+                            key={d}
+                            aria-label={'Move track ' + (i + 1) + (d < 0 ? ' up' : ' down')}
+                            disabled={move(list, i, i + d) === list}
+                            onClick={() => change(move(list, i, i + d))}
+                          >
+                            {d < 0 ? <ArrowUp /> : <ArrowDown />}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {adjacent && (
+                      <button
+                        className="preview-pair"
+                        ref={(el) => {
+                          preview.current[i] = el
+                        }}
+                        aria-current={active ? 'true' : undefined}
+                        onKeyDown={(e) => {
+                          const target = focusTarget(e.key, i, entries.length - 1)
+                          if (target === undefined) return
+                          e.preventDefault()
+                          if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+                            const next = move(list, i, i + (e.key === 'ArrowUp' ? -1 : 1))
+                            if (next !== list) {
+                              change(next)
+                              requestAnimationFrame(() => preview.current[target]?.focus())
+                            }
+                          } else preview.current[target]?.focus()
+                        }}
+                        aria-label={'Preview tracks ' + (i + 1) + ' and ' + (i + 2)}
+                        disabled={unresolved > 0}
+                        onClick={() => onSelect({ list, index: i })}
+                      >
+                        Preview
+                      </button>
                     )}
                   </div>
-                  {!preserve && (
-                    <div className="flex">
-                      {[-1, 1].map((d) => (
-                        <button
-                          key={d}
-                          aria-label={'Move track ' + (i + 1) + (d < 0 ? ' up' : ' down')}
-                          disabled={move(list, i, i + d) === list}
-                          onClick={() => setList(move(list, i, i + d))}
+                  {entry.issue && (
+                    <div className="resolve">
+                      <p>
+                        {source
+                          ? 'Using your selection for ' + entry.name
+                          : entry.issue === 'remote'
+                            ? 'Remote paths are blocked.'
+                            : entry.issue === 'ambiguous'
+                              ? 'Multiple files match ' + entry.name
+                              : 'Missing file · ' + entry.name}
+                      </p>
+                      <div className="row">
+                        <select
+                          aria-label={'Match track ' + (i + 1)}
+                          value={entry.source ?? ''}
+                          onChange={(e) => {
+                            const value = e.target.value
+                            change({
+                              ...list,
+                              entries: entries.map((item) =>
+                                item.id === entry.id
+                                  ? { ...item, source: value === '' ? null : Number(value) }
+                                  : item,
+                              ),
+                            })
+                          }}
                         >
-                          {d < 0 ? <ArrowUp /> : <ArrowDown />}
+                          <option value="">Choose local file</option>
+                          {sources.map((s, j) => (
+                            <option key={j} value={j}>
+                              #{j + 1} · {s.name} · {s.file?.size} bytes
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          disabled={entries.length <= 2}
+                          onClick={() =>
+                            change({ ...list, entries: entries.filter((e) => e.id !== entry.id) })
+                          }
+                        >
+                          Skip
                         </button>
-                      ))}
+                      </div>
                     </div>
                   )}
-                  {adjacent && (
-                    <button
-                      className="preview-pair"
-                      aria-label={'Preview tracks ' + (i + 1) + ' and ' + (i + 2)}
-                      disabled={unresolved > 0}
-                      onClick={() => onSelect({ list, index: i })}
-                    >
-                      Preview
-                    </button>
-                  )}
-                </div>
-                {entry.issue && (
-                  <div className="resolve">
-                    <p>
-                      {source
-                        ? 'Using your selection for ' + entry.name
-                        : entry.issue === 'remote'
-                          ? 'Remote paths are blocked.'
-                          : entry.issue === 'ambiguous'
-                            ? 'Multiple files match ' + entry.name
-                            : 'Missing file · ' + entry.name}
-                    </p>
-                    <div className="row">
-                      <select
-                        aria-label={'Match track ' + (i + 1)}
-                        value={entry.source ?? ''}
-                        onChange={(e) => {
-                          const value = e.target.value
-                          change({
-                            ...list,
-                            entries: entries.map((item) =>
-                              item.id === entry.id
-                                ? { ...item, source: value === '' ? null : Number(value) }
-                                : item,
-                            ),
-                          })
-                        }}
-                      >
-                        <option value="">Choose local file</option>
-                        {sources.map((s, j) => (
-                          <option key={j} value={j}>
-                            #{j + 1} · {s.name} · {s.file?.size} bytes
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        disabled={entries.length <= 2}
-                        onClick={() =>
-                          change({ ...list, entries: entries.filter((e) => e.id !== entry.id) })
-                        }
-                      >
-                        Skip
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </li>
-            )
-          })}
-        </ol>
-      </fieldset>
+                </li>
+              )
+            })}
+          </ol>
+        </fieldset>
+      </div>
+      {pair && <PreviewControls {...{ pair, media, mode, playing, toggle }} />}
     </dialog>
   )
 }
+
+export default memo(PlaylistEditor)

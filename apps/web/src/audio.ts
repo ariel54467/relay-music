@@ -81,8 +81,10 @@ export type Library = {
 
 export class ImportError extends Error {
   files: FileResult[]
+  results: FileResult[]
   constructor(message: string, files: FileResult[] = []) {
     super(message)
+    this.results = files
     this.files = files.filter((item) => item.error)
   }
 }

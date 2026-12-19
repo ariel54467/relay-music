@@ -1,5 +1,12 @@
 import { expect, test } from 'vitest'
-import { localPlaylist, move, readSelection } from './playlist'
+import {
+  describeEdge,
+  focusTarget,
+  localPlaylist,
+  move,
+  readSelection,
+  usedSources,
+} from './playlist'
 
 const song = (name: string) => new File(['a'], name)
 
@@ -39,4 +46,21 @@ test('selection reads a local manifest, rejects multiple manifests and empty pla
   expect(list.entries.map((e) => e.source)).toEqual([0, 0])
   await expect(readSelection([m, m])).rejects.toThrow(/one playlist/)
   expect(() => localPlaylist([], '#EXTM3U\n')).toThrow(/two/)
+})
+
+test('keyboard browsing stops at both ends and leaves Enter to the button', () => {
+  expect(focusTarget('ArrowUp', 0, 4)).toBe(0)
+  expect(focusTarget('ArrowDown', 3, 4)).toBe(3)
+  expect(focusTarget('ArrowLeft', 2, 4)).toBe(1)
+  expect(focusTarget('ArrowRight', 2, 4)).toBe(3)
+  expect(focusTarget('Home', 2, 4)).toBe(0)
+  expect(focusTarget('End', 2, 4)).toBe(3)
+  expect(focusTarget('Enter', 2, 4)).toBeUndefined()
+})
+
+test('transition labels preserve occurrence order and source status ignores unused files', () => {
+  const list = localPlaylist(['a', 'b', 'c'].map(song), 'c\na\nc')
+  expect(usedSources(list)).toEqual([0, 2])
+  expect(describeEdge(list, 0)).toBe('c → a')
+  expect(describeEdge(list, 1)).toBe('a → c')
 })

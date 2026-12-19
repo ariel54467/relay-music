@@ -587,6 +587,155 @@ h3,
   accent-color: var(--lime);
   margin-right: 4px;
 }
+.has-order .sleeve {
+  margin: 12px 0 0;
+  background: none;
+  height: auto;
+}
+.has-order .sleeve > div {
+  position: static;
+  background: none;
+  padding: 0;
+}
+.has-order .sleeve .micro {
+  display: none;
+}
+.has-order .track {
+  padding: 11px 0;
+}
+.has-order .track .tile {
+  height: 32px;
+  width: 32px;
+}
+.has-order .track h3 {
+  font-size: 14px;
+}
+.has-order .transition-title {
+  height: auto;
+  margin: 15px 0 8px;
+}
+.transition-title h2 {
+  font-size: 14px;
+  letter-spacing: 0;
+}
+.transition-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 234px;
+  margin-inline: -4px;
+  padding: 3px 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.transition-list button {
+  padding: 8px 10px;
+  gap: 10px;
+  justify-content: flex-start;
+  text-align: left;
+  min-width: 0;
+  flex-shrink: 0;
+  color: #cdced5;
+  border: 1px solid transparent;
+}
+.transition-list button:focus-visible,
+.playlist-items button:focus-visible {
+  outline-offset: 0;
+}
+.transition-list button > svg,
+.transition-list button > .micro {
+  flex-shrink: 0;
+  width: 17px;
+}
+.transition-list button > svg:last-child {
+  color: var(--gray);
+  margin-left: auto;
+}
+.transition-list button[aria-current] {
+  background: #273120;
+  border-color: #445437;
+  color: var(--lime);
+}
+.transition-list button[aria-current] small {
+  color: #c2cdba;
+}
+.transition-description {
+  min-width: 0;
+}
+.transition-description b,
+.transition-description small {
+  display: block;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.transition-description small {
+  margin-top: 1px;
+  font-size: 11px;
+}
+.sessions.playlist {
+  width: min(610px, 95vw);
+  max-height: 92dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.sessions.playlist:not([open]) {
+  display: none;
+}
+.playlist > * {
+  flex-shrink: 0;
+}
+.playlist-items {
+  overflow-y: auto;
+  flex: 0 1 auto;
+  scrollbar-width: thin;
+  min-height: 110px;
+  min-width: 0;
+  padding-inline: 3px;
+}
+.playlist-items li {
+  padding: 11px 0;
+}
+.playlist .keyboard-tip {
+  font-size: 12px;
+  margin-top: 3px;
+}
+.playlist-items .issue {
+  color: #ffcea5;
+}
+.playlist .current-edge {
+  box-shadow: inset 3px 0 var(--lime);
+  padding-left: 9px;
+  background: #232922;
+}
+.playlist .source-progress {
+  text-transform: capitalize;
+  color: var(--violet);
+}
+.preview-controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+}
+.preview-controls .row {
+  margin-top: 6px;
+}
+.preview-controls input {
+  flex: 1;
+}
+.preview-controls .clock {
+  font-size: 12px;
+  margin-left: 8px;
+}
+.preview-controls .play {
+  color: var(--bg);
+  height: 39px;
+  width: 39px;
+}
 .playlist .planning {
   background: var(--bg);
   padding: 11px 13px;
@@ -817,6 +966,29 @@ input[type='range'] {
     height: 132px;
     margin-top: 10px;
   }
+  .has-order .hint:not(.cancelled) {
+    display: none;
+  }
+  .has-order .sleeve {
+    margin: 0;
+  }
+  .has-order h1 {
+    font-size: 18px;
+  }
+  .transition-list {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-inline: contain;
+  }
+  .transition-list button {
+    width: min(236px, 75vw);
+    background: #202126;
+  }
+  .has-order .transition-title {
+    margin-top: 9px;
+    margin-bottom: 3px;
+  }
   .queue {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -887,6 +1059,24 @@ input[type='range'] {
   }
   .sessions li {
     display: block;
+  }
+  .playlist .keyboard-tip {
+    display: none;
+  }
+  .playlist .locks {
+    padding-block: 9px;
+  }
+  .playlist .planning {
+    padding: 9px;
+  }
+  .playlist .planning button {
+    padding: 8px 9px;
+  }
+  .playlist .playlist-items p {
+    font-size: 12px;
+  }
+  .playlist .preview-controls {
+    padding-top: 9px;
   }
   .sessions li button {
     margin-top: 4px;

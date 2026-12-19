@@ -1,7 +1,7 @@
-import { requestJob, upload, type Job, type Pair } from './audio'
+import { requestJob, upload, type Job, type Pair, type Track } from './audio'
 
 export type Source = { name: string; file?: File; demo?: number; bpm?: number }
-type Analysis = { id: string; sources: number[] }
+type Analysis = { id: string; sources: number[]; tracks: Track[] }
 type Plan = {
   id: string
   order: number[]
@@ -97,24 +97,53 @@ export function move(list: Playlist, from: number, to: number) {
   return { ...list, entries, plan: undefined, before: undefined }
 }
 
+export function usedSources(list: Playlist) {
+  if (list.sources[0].demo !== undefined) return list.sources.map((_, i) => i)
+  return [...new Set(list.entries.flatMap((e) => (e.source === null ? [] : [e.source])))].sort(
+    (a, b) => a - b,
+  )
+}
+
+export function describeEdge(list: Playlist, index: number) {
+  const names = list.entries
+    .slice(index, index + 2)
+    .map((entry) => list.sources[entry.source!]?.name ?? entry.name)
+  return names.join(' → ')
+}
+
+export function focusTarget(key: string, index: number, count: number) {
+  switch (key) {
+    case 'ArrowDown':
+    case 'ArrowRight':
+      return Math.min(count - 1, index + 1)
+    case 'ArrowUp':
+    case 'ArrowLeft':
+      return Math.max(0, index - 1)
+    case 'Home':
+      return 0
+    case 'End':
+      return count - 1
+  }
+}
+
 export async function planPlaylist(
   list: Playlist,
   signal: AbortSignal,
   report: (job: Job<unknown>) => void,
 ) {
-  const used = [...new Set(list.entries.map((e) => e.source!))].sort((a, b) => a - b)
+  const used = usedSources(list)
   const demo = list.sources[0].demo !== undefined
   let analysis = list.analysis
   if (!analysis || !used.every((i) => analysis!.sources.includes(i))) {
-    const sources = demo ? list.sources.map((_, i) => i) : used
-    const result = await requestJob<{ version: string }>(
+    const sources = used
+    const result = await requestJob<{ tracks: Track[] }>(
       demo ? '/api/v1/analysis/demo' : '/api/v1/analysis',
       demo ? {} : { body: upload(sources.map((i) => list.sources[i].file!)) },
       signal,
       report,
     )
     if (!result) return null
-    analysis = { id: result.id, sources }
+    analysis = { id: result.id, sources, tracks: result.tracks }
   }
   const entries = list.entries.map((e) => ({
     id: e.id,
