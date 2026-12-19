@@ -1,14 +1,14 @@
 # Relay progress
 
-**December 20, 2026 · Day 09 complete.** The playlist now has a transition navigator, keyboard controls, source status and a shared player. [Daily report](docs/reports/day-09.md) · [20-day plan](docs/ROADMAP.md)
+**December 20, 2026 · Day 10 complete.** Original cut, Fixed fade and Smart mix share one playlist order. Drag source cues or choose a native fade. [Daily report](docs/reports/day-10.md) · [20-day plan](docs/ROADMAP.md)
 
 ## Verified today
 
-Passed 9 web tests, 9 Edge workflows, ESLint, TypeScript and production build. Checked focus, resizing, repeated sources, the last transition of a 200-entry list and playback continuity. Day 08 passed 135 Python tests. No listening study was performed.
+137 Python tests, 9 frontend tests and 10 Edge workflows passed with lint and production build. All three default WAVs measured −22.234 LUFS. Smart mix retained all 16 expected hits with 1.48 ms median absolute timing error. No listening evaluation was performed.
 
 ## Resume here
 
-**Day 10 · Milestone 3.** Add a fixed crossfade and compare it with the original cut and smart mix independently of order. Add draggable cues and blend length controls. Test reorder, changes and reset.
+**Day 11 · Milestone 3.** Replan edited playlist transitions, verify neighboring overlap and invalidate stale exports. Add tested mix presets and custom settings.
 
 Continue on `feature/relay-studio`. Write the initial implementation report before review, fixes and retesting.
 

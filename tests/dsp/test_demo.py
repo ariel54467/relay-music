@@ -64,7 +64,7 @@ def test_percussion_in_rendered_wav(pair, tmp_path):
     print(f"Offline render {perf_counter() - before:.2f}s")
     assert data["plan"]["method"] == "Beat matched"
     levels = []
-    for mode in ("original", "smart"):
+    for mode in ("original", "fixed", "smart"):
         audio, rate = sf.read(tmp_path / f"{mode}.wav")
         preview = data[mode]
         assert preview["start"] >= 6
@@ -78,7 +78,8 @@ def test_percussion_in_rendered_wav(pair, tmp_path):
             f"{mode}: {len(audio) / rate:.3f}s, peak {np.max(abs(audio)):.4f}, level {levels[-1]:.3f} LUFS, seam delta {jump:.4f}"
         )
         assert jump < 0.3
-    assert abs(levels[0] - levels[1]) < 0.3
+    assert max(levels) - min(levels) < 0.3
+    assert data["fixed"]["overlap"] == 4 and data["fixed"]["start"] == 10
     assert abs(preview["overlap"] - 16 * 60 / 121) < 0.01
     # Detect physical high-frequency drum attacks in the final PCM, without
     # using the beat markers or asking the tracker to predict events.
@@ -94,6 +95,27 @@ def test_percussion_in_rendered_wav(pair, tmp_path):
     print(f"16 hits, median {np.median(errors):.2f} ms, max {max(errors):.2f} ms, missed {missed}")
     assert len(set(chosen)) == 16 and missed == 0 and np.median(errors) < 30
     assert (envelope[hits[chosen]].reshape(4, 4).argmax(axis=1) == 0).all()
+
+
+def test_native_blend_does_not_change_fixed_timing(pair, tmp_path):
+    results = []
+    for i, seconds in enumerate((0.5, 3.4, 6.0)):
+        result = render(*pair, tmp_path, fade=seconds, end=46 - i, entry=i)
+        p = result["plan"]
+        assert p["method"] == "Custom fade" and p["tempo"] is None
+        assert p["rate_a"] == p["rate_b"] == 1
+        assert p["exit"] == 46 - i - seconds
+        assert p["score"]["components"]["phrase"] is None
+        assert result["smart"]["overlap"] == pytest.approx(seconds)
+        assert result["original"]["overlap"] == 0
+        assert result["fixed"]["duration"] == 24
+        assert result["fixed"]["overlap"] == 4
+        results.append(sf.read(tmp_path / "fixed.wav")[0][:, 0])
+    for signal in results[1:]:
+        assert np.corrcoef(signal, results[0])[0, 1] > 0.99999
+    for seconds in (float("nan"), 0, 6.1):
+        with pytest.raises(ValueError, match="native fade"):
+            plan(pair[2], pair[3], 48, 48, fade=seconds)
 
 
 def test_unwarped_fallback(pair, tmp_path, monkeypatch):

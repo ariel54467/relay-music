@@ -14,7 +14,7 @@ export default function CueEditor({ pair, onClose, onApply }: Props) {
   const score = pair.plan.score
   const skipOut = Math.max(0, cues.last_sound - (draft.end ?? tracks[0].duration))
   const skipIn = Math.max(0, (draft.entry ?? 0) - cues.first_sound)
-  const updated = (['end', 'entry', 'tolerance'] as const).some(
+  const updated = (['end', 'entry', 'tolerance', 'fade'] as const).some(
     (k) => draft[k] !== pair.settings[k],
   )
 
@@ -34,8 +34,7 @@ export default function CueEditor({ pair, onClose, onApply }: Props) {
         </button>
       </div>
       <p>
-        Use source times in seconds. Auto keeps the music and may trim silence. Off-beat edits use a
-        short fade.
+        Adjust Smart mix in source seconds. Original cut and Fixed fade keep the natural boundaries.
       </p>
       {score && (
         <details className="cue-score">
@@ -95,6 +94,22 @@ export default function CueEditor({ pair, onClose, onApply }: Props) {
                   }
                 />
               </div>
+              <div className={'cue-drag cue-' + key}>
+                <input
+                  type="range"
+                  aria-label={i ? 'Start incoming (seconds)' : 'End outgoing (seconds)'}
+                  min={min}
+                  max={max}
+                  step="0.01"
+                  value={draft[key] ?? (i ? 0 : max)}
+                  aria-valuetext={draft[key] === null ? 'Auto' : draft[key].toFixed(2) + ' seconds'}
+                  onChange={(e) => setDraft({ ...draft, [key]: Number(e.target.value) })}
+                />
+                <div className="row">
+                  <small>{min.toFixed(2)}s</small>
+                  <small>{max.toFixed(2)}s</small>
+                </div>
+              </div>
               <div className="choices">
                 <button
                   type="button"
@@ -139,19 +154,55 @@ export default function CueEditor({ pair, onClose, onApply }: Props) {
             </fieldset>
           )
         })}
-        <label className="row" htmlFor="tolerance">
-          Tempo limit per track
-          <b>±{+(draft.tolerance * 100).toFixed(1)}%</b>
-        </label>
-        <input
-          id="tolerance"
-          type="range"
-          min="0"
-          max="5"
-          step="0.5"
-          value={draft.tolerance * 100}
-          onChange={(e) => setDraft({ ...draft, tolerance: +e.target.value / 100 })}
-        />
+        <div className="choices blend-mode" role="group" aria-label="Smart mix blend">
+          <button
+            type="button"
+            aria-pressed={draft.fade === null}
+            onClick={() => setDraft({ ...draft, fade: null })}
+          >
+            Auto blend
+          </button>
+          <button
+            type="button"
+            aria-pressed={draft.fade !== null}
+            onClick={() => setDraft({ ...draft, fade: draft.fade ?? 3 })}
+          >
+            Native fade
+          </button>
+        </div>
+        {draft.fade === null ? (
+          <>
+            <label className="row" htmlFor="tolerance">
+              Tempo limit per track
+              <b>±{+(draft.tolerance * 100).toFixed(1)}%</b>
+            </label>
+            <input
+              id="tolerance"
+              type="range"
+              min="0"
+              max="5"
+              step="0.5"
+              value={draft.tolerance * 100}
+              onChange={(e) => setDraft({ ...draft, tolerance: +e.target.value / 100 })}
+            />
+          </>
+        ) : (
+          <>
+            <label className="row" htmlFor="fade">
+              Fade length
+              <b>{draft.fade.toFixed(1)} s</b>
+            </label>
+            <input
+              id="fade"
+              type="range"
+              min="0.5"
+              max="6"
+              step="0.1"
+              value={draft.fade}
+              onChange={(e) => setDraft({ ...draft, fade: Number(e.target.value) })}
+            />
+          </>
+        )}
         <p className="skip" role="status">
           {skipOut + skipIn > 0
             ? `Music skipped · ${skipOut.toFixed(2)}s from the ending · ${skipIn.toFixed(2)}s from the opening`

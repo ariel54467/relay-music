@@ -118,3 +118,24 @@ def test_manual_native_fade_renders_selected_boundaries(tmp_path, ready):
     assert np.corrcoef(smart[sr : 2 * sr, 0], original[sr : 2 * sr, 0])[0, 1] > 0.99
     assert np.corrcoef(smart[-2 * sr : -sr, 0], original[-2 * sr : -sr, 0])[0, 1] > 0.99
     assert np.corrcoef(original[15 * sr : 16 * sr, 0], y[:sr])[0, 1] < -0.99
+
+
+def test_fixed_reference_reaches_music_beyond_silent_boundaries(tmp_path, ready):
+    rng = np.random.default_rng(4)
+    a = rng.normal(0, 0.1, (32 * RATE, 2)).astype("float32")
+    b = a.copy()
+    a[16 * RATE :] = 0
+    b[: 16 * RATE] = 0
+    result = render(
+        a,
+        b,
+        replace(ready, end=16),
+        replace(ready, start=16),
+        tmp_path,
+        end=16,
+        entry=16,
+        fade=2,
+    )
+    assert result["fixed"]["duration"] == 36
+    assert result["fixed"]["overlap"] == 4
+    assert result["smart"]["duration"] == 26

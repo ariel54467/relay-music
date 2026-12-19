@@ -20,6 +20,14 @@ test('generated pair to seekable smart WAV', async ({ page }, testInfo) => {
   await page.getByRole('button', { name: 'Original cut' }).click()
   await expect(audio).toHaveAttribute('src', /original$/)
   await expect(audio).toHaveJSProperty('paused', false)
+  await page.getByRole('button', { name: 'Fixed fade' }).click()
+  await expect(audio).toHaveAttribute('src', /fixed$/)
+  await expect(audio).toHaveJSProperty('paused', false)
+  await expect(page.locator('.stats')).toContainText('4.00 s')
+  await expect(page.getByRole('link', { name: 'WAV' })).toHaveAttribute(
+    'download',
+    'Relay-fixed.wav',
+  )
   await page.getByRole('button', { name: 'Smart mix' }).click()
   await expect(audio).toHaveAttribute('src', /smart$/)
   await expect(audio).toHaveJSProperty('paused', false)
@@ -155,6 +163,55 @@ test('both file errors are visible and the previous pair survives', async ({ pag
   await expect(alert).toHaveCount(0)
 })
 
+test('drag cues and adjust a native blend without changing the fixed fade', async ({
+  page,
+}, testInfo) => {
+  await page.goto('/')
+  const edit = page.getByRole('button', { name: 'Edit cues' })
+  await expect(edit).toBeEnabled({ timeout: 90000 })
+  await edit.click()
+  const dialog = page.getByRole('dialog')
+  const slider = dialog.getByRole('slider', { name: /End outgoing/ })
+  const bounds = (await slider.boundingBox())!
+  const y = bounds.y + bounds.height / 2
+  await page.mouse.move(bounds.x + bounds.width - 8, y)
+  await page.mouse.down()
+  await page.mouse.move(bounds.x + bounds.width * 0.9, y, { steps: 10 })
+  await page.mouse.up()
+  const value = Number(
+    await dialog.getByRole('spinbutton', { name: 'End outgoing at' }).inputValue(),
+  )
+  expect(value).toBeGreaterThan(44)
+  expect(value).toBeLessThan(46)
+  await dialog.getByRole('slider', { name: /Start incoming/ }).press('ArrowRight')
+  await expect(dialog.getByRole('spinbutton', { name: 'Start incoming at' })).toHaveValue('0.01')
+  await dialog.getByRole('button', { name: 'Native fade' }).click()
+  await dialog.getByRole('slider', { name: /Fade length/ }).press('End')
+  await expect(dialog.getByRole('button', { name: 'Native fade' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await page.screenshot({ path: testInfo.outputPath('blend.png'), animations: 'disabled' })
+  await dialog.getByRole('button', { name: 'Render preview' }).click()
+  await expect(page.getByRole('heading', { name: 'Custom fade' })).toBeVisible({ timeout: 45000 })
+  await expect(page.locator('.stats')).toContainText('6.00 s')
+  await page.getByRole('button', { name: 'Fixed fade' }).click()
+  await expect(page.locator('.stats')).toContainText('4.00 s')
+  await expect(page.locator('.stats')).toContainText('44.00 s')
+  await page.setViewportSize({ width: 360, height: 760 })
+  await edit.click()
+  await expect(dialog.getByRole('slider', { name: /Fade length/ })).toHaveValue('6')
+  await dialog.getByRole('button', { name: 'Reset cues' }).click()
+  await expect(dialog.getByRole('slider', { name: /Tempo limit/ })).toHaveValue('3')
+  await expect(dialog.getByRole('spinbutton', { name: 'End outgoing at' })).toHaveValue('')
+  await dialog.getByRole('button', { name: 'Render preview' }).click()
+  await expect(page.getByRole('button', { name: 'Smart mix' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(page.getByRole('heading', { name: 'Beat matched' })).toBeVisible()
+})
+
 test('edit the demo, hear a native fade and restore the default blend', async ({
   page,
 }, testInfo) => {
@@ -175,7 +232,7 @@ test('edit the demo, hear a native fade and restore the default blend', async ({
   await page.screenshot({ path: testInfo.outputPath('cue-editor.png') })
   await dialog.getByLabel('End outgoing at', { exact: true }).fill('46')
   await dialog.getByLabel('Start incoming at', { exact: true }).fill('2.3')
-  await dialog.getByRole('slider').press('Home')
+  await dialog.getByRole('slider', { name: /Tempo limit/ }).press('Home')
   await expect(dialog.getByText(/Music skipped/)).toBeVisible()
   const render = page.getByRole('button', { name: 'Render preview' })
   await render.click()

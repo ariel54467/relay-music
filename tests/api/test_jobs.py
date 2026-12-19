@@ -143,6 +143,7 @@ def test_restart_keeps_old_demo_and_cleans_unfinished(workspace, monkeypatch):
             (directory / "original.wav").write_bytes(b"RIFF")
             row = {"id": str(key), "status": state, "message": state}
             if state == "ready":
+                (directory / "fixed.wav").write_bytes(b"RIFF")
                 (directory / "smart.wav").write_bytes(b"RIFF")
                 row["result"] = {"tracks": [{"name": "A"}, {"name": "B"}]}
             else:
@@ -154,7 +155,7 @@ def test_restart_keeps_old_demo_and_cleans_unfinished(workspace, monkeypatch):
 
     with TestClient(main.app) as client:
         library = client.get("/api/sessions").json()
-        assert library["used_bytes"] == 8 and library["reserved_bytes"] == 0
+        assert library["used_bytes"] == 12 and library["reserved_bytes"] == 0
         assert [s["names"] for s in library["sessions"]] == [["A", "B"]]
         assert not list(workspace.rglob("input-*"))
         assert client.post("/api/demo").json()["id"] == str(key)
@@ -253,7 +254,7 @@ def test_session_count_limit_includes_failed_imports(workspace, monkeypatch):
 
 def test_demo_cache_includes_cue_settings(workspace, monkeypatch):
     def process(queue, task):
-        for mode in ("smart", "original"):
+        for mode in ("smart", "original", "fixed"):
             (workspace / str(task.job.id) / f"{mode}.wav").write_bytes(b"RIFF")
         return {"tracks": []}
 
@@ -264,6 +265,7 @@ def test_demo_cache_includes_cue_settings(workspace, monkeypatch):
             "",
             "?end=40&entry=1",
             "?tolerance=0",
+            "?fade=2.5",
             "?outgoing=3&incoming=4",
             "?outgoing=4&incoming=3",
         ):
@@ -271,11 +273,14 @@ def test_demo_cache_includes_cue_settings(workspace, monkeypatch):
             keys.append(job["id"])
             wait_for(client, job["id"], "ready")
             assert client.post("/api/demo" + query).json()["id"] == job["id"]
-        assert len(set(keys)) == 5
+        assert len(set(keys)) == 6
         assert [f["name"] for f in job["files"]] == ["Streetlights", "Low Tide"]
         assert client.post("/api/demo").json()["id"] == keys[0]
         for query in (
             "?tolerance=0.06",
+            "?fade=0.1",
+            "?fade=6.01",
+            "?fade=nan",
             "?entry=-0.01",
             "?end=nan",
             "?unknown=1",

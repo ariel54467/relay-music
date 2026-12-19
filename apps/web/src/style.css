@@ -327,6 +327,24 @@ h3,
   background: #292b30;
   font-size: 12px;
 }
+.sessions.cues {
+  max-height: 94dvh;
+  width: min(590px, 95vw);
+}
+.cues .cue-drag input {
+  display: block;
+  margin: 14px 0 8px;
+}
+.cue-drag small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.cue-entry input {
+  accent-color: var(--violet);
+}
+.cues .blend-mode {
+  margin-bottom: 12px;
+}
 .cues > p {
   margin: 8px 0 12px;
 }
@@ -950,6 +968,9 @@ input[type='range'] {
   .modes button {
     padding: 8px 9px;
   }
+  .modes button svg {
+    display: none;
+  }
   .controls {
     gap: 10px;
   }
@@ -1087,7 +1108,9 @@ input[type='range'] {
   }
   .modes button {
     flex: 1;
-    padding: 8px 2px;
+    padding: 9px 1px;
+    font-size: clamp(11px, 3vw, 13px);
+    white-space: nowrap;
   }
   .stats {
     grid-template-columns: 1fr 1fr;

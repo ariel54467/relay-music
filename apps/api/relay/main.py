@@ -176,7 +176,7 @@ def render_planned(
 
 @app.get("/api/jobs/{job_id}", response_model=Job, responses=NOT_FOUND)
 def get_job(job_id: UUID):
-    """A ready job includes both preview URLs. The job ID is also the session ID."""
+    """Ready preview jobs include three WAV URLs. The job ID is also the session ID."""
     return app.state.jobs.get(job_id)
 
 
@@ -202,11 +202,11 @@ def sessions():
     responses={**NOT_FOUND, 409: {"description": "Session is active or files are in use."}},
 )
 def delete_session(session_id: UUID):
-    """Remove both preview WAVs, input remnants and the SQLite job record."""
+    """Remove the session files, SQLite record and any dependent playlist plans."""
     app.state.jobs.delete(session_id)
 
 
-def preview(job_id: UUID, mode: Literal["original", "smart"]):
+def preview(job_id: UUID, mode: Literal["original", "fixed", "smart"]):
     with app.state.jobs.stream(job_id, mode) as path:
         yield path
 

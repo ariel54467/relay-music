@@ -16,9 +16,9 @@ Set-Location relay-music
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
 ```
 
-Open [the local studio](http://127.0.0.1:8000). The first load synthesizes **Afterglow** and **Nightfall** and warms up the analyzer. Press **Play demo** in the bottom transport. Click **Original cut** or **Smart mix** to restart that version. Click anywhere on the waveform to seek. **WAV** downloads the selected excerpt. Use **Import tracks** to choose two authorized files together.
+Open [the local studio](http://127.0.0.1:8000). The first load synthesizes **Afterglow** and **Nightfall** and warms up the analyzer. Press **Play demo** in the bottom transport. Click **Original cut**, **Fixed fade** or **Smart mix** to restart that version. The four-second Fixed fade joins the natural ending and opening at native tempo. Switching versions preserves the order, and browsing to another transition keeps your comparison mode. Click anywhere on the waveform to seek. **WAV** downloads the selected excerpt. Use **Import tracks** to choose two authorized files together.
 
-After upload, check progress for each file or press **Cancel job**. Queued work stops immediately. A running job finishes its current audio step before cleanup. A failed or cancelled import leaves the previous pair available. Open **Sessions** (the drive icon on narrow screens) to see storage use, cancel a background job or delete a session. Deletion removes both previews and the record, including filenames and hashes. It leaves your source files and downloaded copies intact.
+After upload, check progress for each file or press **Cancel job**. Queued work stops immediately. A running job finishes its current audio step before cleanup. A failed or cancelled import leaves the previous pair available. Open **Sessions** (the drive icon on narrow screens) to see storage use, cancel a background job or delete a session. Deleting a preview session removes all three WAVs and the record, including filenames and hashes. It leaves your source files and downloaded copies intact.
 
 ### Preview a playlist
 
@@ -36,11 +36,11 @@ After loading a pair, select any other transition in the sidebar or swipe across
 
 ### Edit a transition
 
-Click **Edit cues** beside the two track names. Set the last source second to keep from the outgoing song and the first to play from the incoming song. Choose a suggested bar or type a time. The dialog estimates how much music the edit removes. **Auto** preserves detected music. **Render preview** makes the edit audible and keeps the original cut at the natural boundaries. To undo it, choose **Reset cues** and render again.
+Click **Edit cues** beside the two track names. Set the last source second to keep from the outgoing song and the first to play from the incoming song. Drag the cue sliders, choose a suggested bar or type a time. The dialog estimates how much music the edit removes. **Auto** preserves detected music. **Render preview** makes the edit audible and keeps the original cut at the natural boundaries. To undo it, choose **Reset cues** and render again.
 
 Expand **Heuristic score** in that dialog to see how the outgoing ending fits the incoming opening. The score out of 100 describes the last rendered mix. It combines tempo (30%), harmony (25%), energy (15%), phrase alignment (20%) and timbre (10%). Missing evidence and skipped music reduce the result. Each side shows an estimated local key or **Uncertain**. Tentative estimates can confuse relative major and minor keys. See [how Relay scores a pair](docs/scoring.md) for the formulas and limitations.
 
-The tempo slider limits each track to a change of 0–5% in either direction. Try 0% on the demo to hear the native-tempo fallback. The default is 3%. For local files the browser keeps the selected file handles in this tab and resubmits the pair to the loopback service for each edit. The current pair stays available if a new render fails. Reloading the page returns to the demo.
+Choose **Native fade** to set a Smart mix overlap from 0.5 to 6 seconds without stretching. **Auto blend** uses four-bar matching when possible. The tempo slider limits each track to a change of 0–5% in either direction. Try 0% on the demo to hear the native-tempo fallback. The default is 3%. For local files the browser keeps the selected file handles in this tab and resubmits the pair to the loopback service for each edit. The current pair stays available if a new render fails. Reloading the page returns to the demo.
 
 The generated pair has no external samples. No GPU, streaming account or API key is needed. Initial installation downloads dependencies. With the build and environment in place, restart using
 
@@ -57,7 +57,7 @@ flowchart LR
     A --> P[Cue scores and separate safety checks]
     P --> R[Offline transition renderer]
     D --> R
-    R --> W[Two WAV previews]
+    R --> W[Three WAV previews]
     R --> S[SQLite job metadata]
     S --> U[React and WaveSurfer]
     W --> U
@@ -65,7 +65,7 @@ flowchart LR
 
 The CPU worker analyzes up to 30 seconds at each end of a track. It compares four possible accent positions and estimates tempo from interbeat intervals. Missing beats lower tempo confidence. Phase confidence measures timing scatter and bar confidence measures the gap between competing accent patterns. Relay scores complete four-bar cue pairs with onset support for at least 14 of 16 positions. Auto chooses the highest-scoring eligible pair that preserves the music.
 
-For a compatible pair, FFmpeg runs Rubber Band with linked stereo channels. A two-second tempo ramp borders the overlap. Equal-power gains blend the sources, then a shared gain keeps both previews below full scale. If tempo is ambiguous, bar evidence is weak, stretching fails or the change exceeds the selected limit, the player explains the short unwarped fade.
+For a compatible pair, FFmpeg runs Rubber Band with linked stereo channels. A two-second tempo ramp borders the overlap. Equal-power gains blend the sources, then a shared gain keeps all three previews below full scale. If tempo is ambiguous, bar evidence is weak, stretching fails or the change exceeds the selected limit, the player explains the short unwarped fade.
 
 The original cut preserves the natural ending and opening. The smart excerpt is shorter because the songs overlap and opening silence can be trimmed. Both include surrounding context. Waveform peaks come from the rendered layers. Beat lines are estimates. The clock above the waveform is relative to the transition.
 
@@ -76,9 +76,9 @@ The original cut preserves the natural ending and opening. The smart excerpt is 
 | Local tempo, outgoing and incoming | 120.011 and 121.991 BPM |
 | Target and overlap | 121.001 BPM for 7.934 s |
 | Median absolute timing error on the final WAV | 1.48 ms over 16 drum hits, none missed |
-| Original vs smart duration | 28.681 s vs 20.426 s |
-| Integrated level | −22.175 LUFS on each preview |
-| Peak sample magnitude | 0.8900 original, 0.7817 smart |
+| Original, fixed and smart duration | 28.681 s, 24.000 s and 20.426 s |
+| Integrated level | −22.234 LUFS on each preview |
+| Peak sample magnitude | 0.8839 original, 0.8900 fixed, 0.7764 smart |
 
 These are measurements on two deterministic 4/4 instrumentals. The [audio tests](tests/dsp/test_demo.py) detect drum attacks in the final PCM and compare them with the fixture timing. See [Milestone 1 results and listening checklist](docs/M1.md) for the stereo and fallback checks and limitations.
 
@@ -116,7 +116,7 @@ The disk budget covers Relay's session audio. Leave additional free space for SQ
 
 ## Scope and privacy
 
-Both `POST /api/demo` and `POST /api/tracks` accept optional query parameters. For example, `/api/demo?end=46&entry=2.3&tolerance=0.03` keeps the first 46 seconds of the outgoing source and starts the incoming source at 2.3 seconds. Omit either time for automatic selection. Use a decimal fraction for tolerance.
+Both `POST /api/demo` and `POST /api/tracks` accept optional query parameters. For example, `/api/demo?end=46&entry=2.3&tolerance=0.03` keeps the first 46 seconds of the outgoing source and starts the incoming source at 2.3 seconds. Omit either time for automatic selection. Use a decimal fraction for tolerance. Set `fade=3` to request a three-second native blend. Omit `fade` for automatic selection.
 
 Relay plans a playlist and renders excerpts one transition at a time. Full-length export and preference learning are [planned](docs/ROADMAP.md). The 4/4 assumption favors steady instrumental recordings. Musical quality needs listening tests.
 

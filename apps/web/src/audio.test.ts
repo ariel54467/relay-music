@@ -15,5 +15,8 @@ test('wave ruler is relative to the transition', () => {
 
 test('explicit zero cues and tempo limits survive a request', () => {
   expect(cueQuery(defaultSettings)).toBe('')
-  expect(cueQuery({ tolerance: 0, end: 25.5, entry: 0 })).toBe('?tolerance=0&end=25.5&entry=0')
+  expect(cueQuery({ tolerance: 0, end: 25.5, entry: 0, fade: null })).toBe(
+    '?tolerance=0&end=25.5&entry=0',
+  )
+  expect(cueQuery({ ...defaultSettings, fade: 2.5 })).toBe('?fade=2.5')
 })

@@ -130,6 +130,9 @@ def test_local_pair_and_ranges(tmp_path, monkeypatch):
             part.status_code == 206 and part.content.startswith(b"RIFF") and len(part.content) == 44
         )
         assert client.get("/api/audio/invalid/smart").status_code == 422
+        fixed = client.get(data["fixed"]["url"], headers={"Range": "bytes=0-43"})
+        assert fixed.status_code == 206 and fixed.content.startswith(b"RIFF")
+        assert data["fixed"]["overlap"] == 4
         key = result["id"]
         sessions = client.get("/api/sessions").json()
         assert sessions["sessions"][0]["names"] == ["lead.mp3", "second.flac"]

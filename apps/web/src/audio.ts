@@ -1,4 +1,5 @@
-export type Mode = 'smart' | 'original'
+export const modes = { original: 'Original cut', fixed: 'Fixed fade', smart: 'Smart mix' } as const
+export type Mode = keyof typeof modes
 export type Clip = {
   url: string
   duration: number
@@ -8,8 +9,13 @@ export type Clip = {
   beats: number[][]
 }
 export type Track = { name: string; duration: number; bpm: number | null; warnings: string[] }
-export type Settings = { tolerance: number; end: number | null; entry: number | null }
-export const defaultSettings: Settings = { tolerance: 0.03, end: null, entry: null }
+export type Settings = {
+  tolerance: number
+  end: number | null
+  entry: number | null
+  fade: number | null
+}
+export const defaultSettings: Settings = { tolerance: 0.03, end: null, entry: null, fade: null }
 export type Confidence = {
   key: string | null
   key_confidence: number
@@ -126,6 +132,7 @@ export function cueQuery(settings: Settings, demo?: number[]) {
   }
   if (settings.tolerance !== defaultSettings.tolerance)
     params.set('tolerance', String(settings.tolerance))
+  if (settings.fade != null) params.set('fade', String(settings.fade))
   if (settings.end !== null) params.set('end', String(settings.end))
   if (settings.entry !== null) params.set('entry', String(settings.entry))
   return params.size ? '?' + params : ''

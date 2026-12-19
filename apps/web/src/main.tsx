@@ -6,6 +6,7 @@ import {
   AudioLines,
   Check,
   ChevronRight,
+  Blend,
   CircleAlert,
   Download,
   HardDrive,
@@ -28,6 +29,7 @@ import {
   clock,
   relative,
   loadPair,
+  modes,
   ImportError,
   type FileResult,
   type Job,
@@ -121,7 +123,7 @@ function Studio() {
         setCancelled(true)
         return
       }
-      setMode('smart')
+      if (!next || settings) setMode('smart')
       setTime(0)
       sources.current = files
       setSelection(
@@ -540,15 +542,15 @@ function Studio() {
             <div className="row editor-heading">
               <h2>Transition editor</h2>
               <div className="modes">
-                {(['original', 'smart'] as Mode[]).map((m) => (
+                {(Object.keys(modes) as Mode[]).map((m) => (
                   <button
                     key={m}
                     aria-pressed={mode === m}
                     disabled={busy || !clip}
                     onClick={() => choose(m)}
                   >
-                    {m === 'smart' ? <Sparkles /> : <Play />}
-                    {m === 'smart' ? 'Smart mix' : 'Original cut'}
+                    {m === 'smart' ? <Sparkles /> : m === 'fixed' ? <Blend /> : <Play />}
+                    {modes[m]}
                   </button>
                 ))}
               </div>
@@ -611,7 +613,7 @@ function Studio() {
                     className="blend"
                     style={{ left: ((clip.start + clip.overlap / 2) / clip.duration) * 100 + '%' }}
                   >
-                    {smart ? clip.overlap.toFixed(2) + 's blend' : 'Cut'}
+                    {clip.overlap > 0 ? clip.overlap.toFixed(2) + 's blend' : 'Cut'}
                   </span>
                 </>
               )}
@@ -655,7 +657,9 @@ function Studio() {
                 <div className="stats">
                   <div>
                     <span>Exit cue</span>
-                    <b>{(smart ? plan.exit : pair.tracks[0].duration).toFixed(2)} s</b>
+                    <b>
+                      {(smart ? plan.exit : pair.tracks[0].duration - clip.overlap).toFixed(2)} s
+                    </b>
                   </div>
                   <div>
                     <span>Entry cue</span>
@@ -675,11 +679,13 @@ function Studio() {
                     <Check size={15} />
                   </span>
                   <div>
-                    <h3>{smart ? plan.method : 'Original cut'}</h3>
+                    <h3>{smart ? plan.method : modes[mode]}</h3>
                     <p>
                       {smart
                         ? plan.reason
-                        : 'Natural ending followed by the full opening, with no overlap or tempo change.'}
+                        : mode === 'fixed'
+                          ? 'Four-second crossfade at the natural ending and opening. Both tracks play at native tempo.'
+                          : 'Natural ending followed by the full opening, with no overlap or tempo change.'}
                       {smart &&
                         plan.entry > plan.skipped_in + 0.005 &&
                         ' ' +
@@ -709,7 +715,7 @@ function Studio() {
           <div className="now flex items-center gap-3">
             <Headphones size={20} />
             <div>
-              <h3>{smart ? 'Smart mix' : 'Original cut'}</h3>
+              <h3>{modes[mode]}</h3>
               <p>
                 {pair?.tracks[0].name}
                 <ChevronRight />

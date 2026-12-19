@@ -50,6 +50,18 @@ test('score, optimize, undo and preview a locked plan', async ({ page }, testInf
   expect((await response).ok()).toBe(true)
   await expect(page.locator('.pair')).toContainText('Streetlights', { timeout: 45000 })
   await expect(page.locator('.pair')).toContainText('Overpass')
+  const nav = page.getByRole('navigation', { name: 'Transitions' })
+  const order = await nav.getByRole('button').allTextContents()
+  await page.getByRole('button', { name: 'Fixed fade' }).click()
+  await expect(page.locator('audio')).toHaveAttribute('src', /fixed$/)
+  expect(await nav.getByRole('button').allTextContents()).toEqual(order)
+  await nav.getByRole('button').first().click()
+  await expect(page.locator('.pair')).toContainText('Afterglow', { timeout: 45000 })
+  await expect(page.getByRole('button', { name: 'Fixed fade' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(page.locator('audio')).toHaveAttribute('src', /fixed$/)
   await page.getByRole('button', { name: /Playlist order/ }).click()
   await expect(dialog.getByLabel('Lock first')).toBeChecked()
   await dialog.getByRole('button', { name: 'Move track 2 down' }).click()

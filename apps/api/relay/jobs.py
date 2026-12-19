@@ -19,7 +19,7 @@ from .audio import RATE
 from .audio.analysis import ANALYSIS_VERSION, Analysis, analyze
 from .audio.decode import decode
 from .audio.fixtures import CATALOG, DEMO_ORDER, create
-from .audio.mix import ENGINE, Transition, render
+from .audio.mix import ENGINE, PREVIEWS, Transition, render
 from .audio.stretch import available
 from .planning.playlist import PlanRequest, Source, build_plan
 from .planning.sequence import DEFAULT_CUTOFF
@@ -29,7 +29,7 @@ TRANSITION = TypeAdapter(Transition)
 Kind = Literal["preview", "analysis", "plan"]
 
 MIB = 1024**2
-# Inputs are unlinked before rendering. Allow either demo source or both preview WAVs.
+# Inputs are unlinked before rendering. Allow one demo source or all preview WAVs.
 WORKSPACE = 32 * MIB
 MAX_SESSIONS = 256
 Status = Literal["queued", "running", "cancelling", "cancelled", "ready", "failed"]
@@ -62,6 +62,9 @@ class Settings(BaseModel):
 
     tolerance: float = Field(
         default=0.03, ge=0, le=0.05, description="Maximum fractional tempo change per source"
+    )
+    fade: float | None = Field(
+        default=None, ge=0.5, le=6, description="Manual native fade in seconds"
     )
     end: float | None = Field(default=None, gt=0, description="Last outgoing source second to keep")
     entry: float | None = Field(
@@ -268,6 +271,7 @@ class JobQueue:
                 "AND coalesce(json_extract(body, '$.kind'), 'preview')='preview' "
                 "AND json_extract(body, '$.cache_key') IS NULL "
                 "AND coalesce(json_extract(body, '$.settings.tolerance'), 0.03)=? "
+                "AND json_extract(body, '$.settings.fade') IS ? "
                 "AND json_extract(body, '$.settings.end') IS ? "
                 "AND json_extract(body, '$.settings.entry') IS ? "
                 "AND coalesce(json_extract(body, '$.settings.outgoing'), 0)=? "
@@ -277,6 +281,7 @@ class JobQueue:
                 (
                     ENGINE,
                     settings.tolerance,
+                    settings.fade,
                     settings.end,
                     settings.entry,
                     settings.outgoing,
@@ -288,8 +293,7 @@ class JobQueue:
                 if job.status in {"queued", "running"} or (
                     job.status == "ready"
                     and all(
-                        (self.root / str(job.id) / f"{mode}.wav").is_file()
-                        for mode in ("original", "smart")
+                        (self.root / str(job.id) / f"{mode}.wav").is_file() for mode in PREVIEWS
                     )
                 ):
                     return job
@@ -368,8 +372,7 @@ class JobQueue:
                 if cached and (
                     cached.status != "ready"
                     or all(
-                        (self.root / str(cached.id) / f"{mode}.wav").is_file()
-                        for mode in ("original", "smart")
+                        (self.root / str(cached.id) / f"{mode}.wav").is_file() for mode in PREVIEWS
                     )
                 ):
                     return cached
@@ -648,7 +651,7 @@ class JobQueue:
             raise ValueError(" ".join(errors))
         if batch:
             return {"tracks": tracks, "demo": task.demo, "version": ANALYSIS_VERSION}
-        self.progress(task, "Rendering both previews")
+        self.progress(task, "Rendering three previews")
         result = render(
             *signals,
             *analyses,
@@ -656,8 +659,8 @@ class JobQueue:
             planned=task.planned,
             checkpoint=task.checkpoint,
             max_bytes=WORKSPACE,
-            **job.settings.model_dump(include={"tolerance", "end", "entry"}),
+            **job.settings.model_dump(include={"tolerance", "end", "entry", "fade"}),
         )
-        for mode in ("smart", "original"):
+        for mode in PREVIEWS:
             result[mode]["url"] = f"/api/audio/{job.id}/{mode}"
         return {**result, "tracks": tracks, "demo": task.demo}

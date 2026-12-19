@@ -82,6 +82,7 @@ def test_natural_cut_and_native_fade(tmp_path):
     result = render(a, b, analysis, analysis, tmp_path)
     cut, sr = sf.read(tmp_path / "original.wav")
     mix, _ = sf.read(tmp_path / "smart.wav")
+    fixed, _ = sf.read(tmp_path / "fixed.wav")
     assert sr == RATE and result["plan"]["tempo"] is None
     seam = 14 * sr
     assert len(cut) == 2 * seam
@@ -89,10 +90,11 @@ def test_natural_cut_and_native_fade(tmp_path):
     assert abs(cut[seam] - cut[seam - 1]).max() < 1e-4
     assert abs(cut[[0, -1]]).max() < 1e-4 and abs(mix[[0, -1]]).max() < 1e-4
     assert len(mix) == round(26.8 * sr)
+    assert len(fixed) == 24 * sr
     # Exact sample correlation through the original join guards against shifted
     # source timestamps, swapped channels, or a duplicated incoming sample.
     for ch in (0, 1):
-        for output, margin in ((cut, 100), (mix, 2 * sr)):
+        for output, margin in ((cut, 100), (mix, 2 * sr), (fixed, 4 * sr)):
             for actual, original in [
                 (output[500 : seam - margin, ch], a[-seam + 500 : -margin, ch]),
                 (output[-seam + margin : -500, ch], b[margin : seam - 500, ch]),
