@@ -1,16 +1,14 @@
 # Relay progress
 
-**December 20, 2026 · Day 06 complete.** The cue editor shows section keys, confidence and a [directed heuristic score](docs/scoring.md) for the rendered pair. [Daily report](docs/reports/day-06.md) · [20-day plan](docs/ROADMAP.md)
+**December 20, 2026 · Day 07 complete.** Directed playlist sequencing is available in Python. [Daily report](docs/reports/day-07.md) · [20-day plan](docs/ROADMAP.md)
 
 ## Verified today
 
-Passed 83 Python tests, 7 frontend tests, 6 Edge workflows, Ruff checks, ESLint, TypeScript and the production build. All 20 directed pairs of distinct demo tracks produced finite scores. Afterglow → Nightfall scored 75.44/100. The final WAV retained all 16 hits at 1.48 ms median absolute error.
-
-Only generated material was checked. Relative major and minor keys remain ambiguous on two sketches. No listening evaluation was performed. The studio still analyzes one selected pair at a time. Automatic sequencing and learning remain inactive.
+Passed 127 Python tests and Ruff checks. Both solvers matched exhaustive enumeration on the five generated sketches, raising the heuristic total from 99.919 to 218.195 out of 400. The exact solver matched all 42 small directed test cases. No listening evaluation was performed. Automatic ordering is not yet connected to the studio.
 
 ## Resume here
 
-**Day 07 · Milestone 2.** Start with a brute-force oracle in `tests/planning/test_sequence.py` for small directed paths with distinct occurrence IDs and no return edge. Implement subset DP up to the configurable cutoff, then deterministic multi-start greedy search and local improvement. Verify against exhaustive paths and the original-order baseline.
+**Day 08 · Milestone 2.** Connect the ordering solver to versioned analysis, plan and render APIs and SQLite caching. Enforce locks and validate that adjacent transitions fit on each middle track. Check the order and previews in Edge.
 
 Continue on `feature/relay-studio`. Write the initial implementation report before review, fixes and retesting.
 
