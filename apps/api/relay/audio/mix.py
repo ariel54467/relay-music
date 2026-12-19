@@ -11,7 +11,7 @@ from .analysis import Analysis, Section
 from .cues import BEATS, FADE, Candidate, candidates, validate
 from .stretch import CONTEXT, RAMP, available, stretch
 
-ENGINE = "relay-0.3.0"
+ENGINE = "relay-0.4.0"
 
 
 @dataclass(frozen=True)
@@ -190,10 +190,11 @@ def render(
     weights=DEFAULT_WEIGHTS,
     checkpoint=lambda: None,
     max_bytes=None,
+    planned: Transition | None = None,
 ):
     checkpoint()
     length_a, length_b = len(a) / RATE, len(b) / RATE
-    p = plan(
+    p = planned or plan(
         analysis_a, analysis_b, length_a, length_b, tolerance, end=end, entry=entry, weights=weights
     )
     beats_a, beats_b = analysis_a.outro.beats, analysis_b.intro.beats

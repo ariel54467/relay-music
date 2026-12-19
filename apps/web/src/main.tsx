@@ -110,6 +110,7 @@ function Studio() {
               .slice(next.index, next.index + 2)
               .map((e) => next.list.sources[e.source!].demo!)
           : undefined,
+        !settings && next?.list.plan ? { id: next.list.plan.id, index: next.index } : undefined,
       )
       if (task.signal.aborted) return
       if (!data) {
@@ -119,7 +120,11 @@ function Studio() {
       setMode('smart')
       setTime(0)
       sources.current = files
-      setSelection(next)
+      setSelection(
+        settings && next
+          ? { ...next, list: { ...next.list, plan: undefined, before: undefined } }
+          : next,
+      )
       setPair(data)
     } catch (e) {
       if (!task.signal.aborted) {
@@ -366,6 +371,20 @@ function Studio() {
               setSelection(undefined)
               setPair(undefined)
               setTime(0)
+            }
+            if (
+              selection &&
+              (deleted.id === selection.list.analysis?.id || deleted.id === selection.list.plan?.id)
+            ) {
+              setSelection({
+                ...selection,
+                list: {
+                  ...selection.list,
+                  plan: undefined,
+                  analysis: undefined,
+                  before: undefined,
+                },
+              })
             }
             if (deleted.status === 'failed' || deleted.id === pair?.id) {
               setError('')

@@ -13,13 +13,20 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, TypeAdapter
 
 from .audio import RATE
-from .audio.analysis import analyze
+from .audio.analysis import ANALYSIS_VERSION, Analysis, analyze
 from .audio.decode import decode
-from .audio.fixtures import CATALOG, create
-from .audio.mix import ENGINE, render
+from .audio.fixtures import CATALOG, DEMO_ORDER, create
+from .audio.mix import ENGINE, Transition, render
+from .audio.stretch import available
+from .planning.playlist import PlanRequest, Source, build_plan
+from .planning.sequence import DEFAULT_CUTOFF
+
+SECTIONS = TypeAdapter(Analysis)
+TRANSITION = TypeAdapter(Transition)
+Kind = Literal["preview", "analysis", "plan"]
 
 MIB = 1024**2
 # Inputs are unlinked before rendering. Allow either demo source or both preview WAVs.
@@ -83,6 +90,10 @@ class Job(BaseModel):
     id: UUID
     status: Status
     message: str
+    kind: Kind = "preview"
+    request: PlanRequest | None = None
+    cache_key: str | None = None
+    _sections: dict[str, Analysis] = PrivateAttr(default_factory=dict)
     files: list[FileResult] = Field(default_factory=list)
     settings: Settings = Field(default_factory=Settings)
     result: dict | None = None
@@ -92,6 +103,7 @@ class Session(BaseModel):
     id: UUID
     status: Status
     names: list[str]
+    kind: Kind = "preview"
     demo: bool
     size_bytes: int
 
@@ -109,6 +121,8 @@ class Task:
     demo: bool
     reservation: int
     stop: Event = field(default_factory=Event)
+    expected: tuple[str, str] | None = None
+    planned: Transition | None = None
 
     def checkpoint(self):
         if self.stop.is_set():
@@ -131,7 +145,8 @@ def remove(directory: Path):
 
 
 class JobQueue:
-    def __init__(self, root: Path, max_jobs: int, disk_limit: int):
+    def __init__(self, root: Path, max_jobs: int, disk_limit: int, cutoff=DEFAULT_CUTOFF):
+        self.cutoff = cutoff
         self.root = root
         self.max_jobs = max_jobs
         self.disk_limit = disk_limit
@@ -146,6 +161,12 @@ class JobQueue:
                 "CREATE TABLE IF NOT EXISTS jobs "
                 "(id TEXT PRIMARY KEY, version TEXT, demo INTEGER, body TEXT)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS sections (owner TEXT REFERENCES jobs(id) "
+                "ON DELETE CASCADE, digest TEXT, version TEXT, body BLOB, "
+                "PRIMARY KEY (owner,digest,version))"
+            )
+            db.execute("CREATE INDEX IF NOT EXISTS by_digest ON sections(digest,version)")
             unfinished = db.execute(
                 "SELECT id FROM jobs WHERE json_extract(body, '$.status') "
                 "IN ('queued','running','cancelling')"
@@ -158,6 +179,7 @@ class JobQueue:
     @contextmanager
     def database(self):
         with closing(sqlite3.connect(self.root / "relay.db")) as db, db:
+            db.execute("PRAGMA foreign_keys=ON")
             yield db
 
     def close(self):
@@ -171,9 +193,25 @@ class JobQueue:
     def store(self, job: Job, demo: bool):
         with self.database() as db:
             db.execute(
-                "INSERT OR REPLACE INTO jobs VALUES (?,?,?,?)",
+                "INSERT INTO jobs VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
                 (str(job.id), ENGINE, demo, job.model_dump_json()),
             )
+            if job.status == "ready" and job._sections:
+                db.executemany(
+                    "INSERT INTO sections VALUES (?,?,?,?)",
+                    [
+                        (str(job.id), digest, ANALYSIS_VERSION, SECTIONS.dump_json(analysis))
+                        for digest, analysis in job._sections.items()
+                    ],
+                )
+
+    def cached_analysis(self, digest: str):
+        with self.database() as db:
+            row = db.execute(
+                "SELECT body FROM sections WHERE digest=? AND version=? LIMIT 1",
+                (digest, ANALYSIS_VERSION),
+            ).fetchone()
+        return SECTIONS.validate_json(row[0]) if row else None
 
     def get(self, key: UUID):
         with self.condition, self.database() as db:
@@ -204,7 +242,14 @@ class JobQueue:
                     names = [track["name"] for track in job.result.get("tracks", [])]
                 n = size(self.root / str(job.id))
                 sessions.append(
-                    Session(id=job.id, status=job.status, names=names, demo=demo, size_bytes=n)
+                    Session(
+                        id=job.id,
+                        kind=job.kind,
+                        status=job.status,
+                        names=names,
+                        demo=demo,
+                        size_bytes=n,
+                    )
                 )
                 used += n
                 if job.id in self.active:
@@ -220,6 +265,8 @@ class JobQueue:
         with self.condition, self.database() as db:
             row = db.execute(
                 "SELECT body FROM jobs WHERE demo=1 AND version=? "
+                "AND coalesce(json_extract(body, '$.kind'), 'preview')='preview' "
+                "AND json_extract(body, '$.cache_key') IS NULL "
                 "AND coalesce(json_extract(body, '$.settings.tolerance'), 0.03)=? "
                 "AND json_extract(body, '$.settings.end') IS ? "
                 "AND json_extract(body, '$.settings.entry') IS ? "
@@ -251,12 +298,102 @@ class JobQueue:
                 settings=settings,
             )
 
+    def cached_job(self, key: str):
+        with self.database() as db:
+            row = db.execute(
+                "SELECT body FROM jobs WHERE version=? AND json_extract(body,'$.cache_key')=? "
+                "AND json_extract(body,'$.status') IN ('ready','queued','running') "
+                "ORDER BY rowid DESC LIMIT 1",
+                (ENGINE, key),
+            ).fetchone()
+        if not row:
+            return None
+        job = self.read_job(row[0])
+        return job if job.status != "failed" else None
+
+    def analyze_demo(self):
+        with self.condition:
+            key = f"demo-analysis:{ANALYSIS_VERSION}"
+            return self.cached_job(key) or self.submit(
+                [FileResult(name=CATALOG[i].name) for i in DEMO_ORDER],
+                settings=Settings(),
+                kind="analysis",
+                cache_key=key,
+            )
+
+    def ready(self, key: UUID, kind: Kind):
+        job = self.get(key)
+        if job.kind != kind or job.status != "ready":
+            raise HTTPException(409, f"Expected a completed {kind} job.")
+        return job
+
+    def playlist(self, request: PlanRequest):
+        with self.condition:
+            analysis = self.ready(request.analysis_id, "analysis")
+            if analysis.result["version"] != ANALYSIS_VERSION:
+                raise HTTPException(409, "Playlist analysis expired. Analyze the tracks again.")
+            if any(e.source >= len(analysis.files) for e in request.entries):
+                raise HTTPException(422, "Choose sources from the analyzed playlist.")
+            key = f"plan:{ANALYSIS_VERSION}:{self.cutoff}:{available()}:{request.model_dump_json()}"
+            return self.cached_job(key) or self.submit(
+                [],
+                settings=Settings(tolerance=request.tolerance),
+                kind="plan",
+                request=request,
+                cache_key=key,
+                demo=analysis.result["demo"],
+            )
+
+    def preview(self, key: UUID, index: int, uploads: list[UploadFile] | None):
+        with self.condition:
+            job = self.ready(key, "plan")
+            if not 0 <= index < len(job.result["edges"]):
+                raise HTTPException(422, "Select an adjacent pair from the planned order.")
+            analysis = self.ready(job.request.analysis_id, "analysis")
+            if analysis.result["version"] != ANALYSIS_VERSION:
+                raise HTTPException(409, "Playlist analysis expired. Analyze the tracks again.")
+            demo = analysis.result["demo"]
+            if (demo and uploads) or (not demo and len(uploads or []) != 2):
+                raise HTTPException(422, "Send the planned pair for local files only.")
+            positions = job.result["sources"][index : index + 2]
+            settings = job.settings
+            if demo:
+                a, b = (DEMO_ORDER[i] for i in positions)
+                settings = settings.model_copy(update={"outgoing": a, "incoming": b})
+            expected = tuple(analysis.result["tracks"][i]["sha256"] for i in positions)
+            edge = TRANSITION.validate_python(job.result["edges"][index])
+            cache_key = f"render:{key}:{index}" if demo else None
+            if cache_key:
+                cached = self.cached_job(cache_key)
+                if cached and (
+                    cached.status != "ready"
+                    or all(
+                        (self.root / str(cached.id) / f"{mode}.wav").is_file()
+                        for mode in ("original", "smart")
+                    )
+                ):
+                    return cached
+            return self.submit(
+                [FileResult(name=analysis.files[i].name) for i in positions],
+                uploads,
+                settings=settings,
+                planned=edge,
+                expected=expected,
+                cache_key=cache_key,
+            )
+
     def submit(
         self,
         files: list[FileResult],
         uploads: list[UploadFile] | None = None,
         *,
         settings: Settings,
+        kind: Kind = "preview",
+        request: PlanRequest | None = None,
+        cache_key: str | None = None,
+        demo: bool | None = None,
+        expected: tuple[str, str] | None = None,
+        planned: Transition | None = None,
     ):
         with self.condition:
             if self.closing or len(self.active) >= self.max_jobs:
@@ -264,7 +401,9 @@ class JobQueue:
             library = self.library()
             if len(library.sessions) >= MAX_SESSIONS:
                 raise HTTPException(507, "Session limit reached. Delete an old session and retry.")
-            reservation = max(WORKSPACE, sum(f.size for f in uploads or []))
+            reservation = (
+                0 if kind == "plan" else max(WORKSPACE, sum(f.size for f in uploads or []))
+            )
             if reservation + library.used_bytes + library.reserved_bytes > self.disk_limit:
                 raise HTTPException(
                     507,
@@ -276,12 +415,22 @@ class JobQueue:
                 message="Waiting for audio worker",
                 files=files,
                 settings=settings,
+                kind=kind,
+                request=request,
+                cache_key=cache_key,
             )
-            task = Task(job, uploads is None, reservation)
+            task = Task(
+                job,
+                uploads is None if demo is None else demo,
+                reservation,
+                expected=expected,
+                planned=planned,
+            )
             directory = self.root / str(job.id)
             try:
                 self.store(job, task.demo)  # Recovery can find even an interrupted input copy.
-                directory.mkdir()
+                if kind != "plan":
+                    directory.mkdir()
                 for i, upload in enumerate(uploads or []):
                     with (directory / f"input-{i}").open("wb") as output:
                         shutil.copyfileobj(upload.file, output, MIB)
@@ -319,16 +468,24 @@ class JobQueue:
                 raise HTTPException(409, "Preview is still streaming. Stop playback and retry.")
             if not db.execute("SELECT 1 FROM jobs WHERE id=?", (str(key),)).fetchone():
                 raise HTTPException(404, "Session not found.")
+            if any(
+                t.job.request and t.job.request.analysis_id == key for t in self.active.values()
+            ):
+                raise HTTPException(409, "Wait for playlist planning to finish before deleting.")
             try:
                 remove(self.root / str(key))
             except OSError as exc:
                 raise HTTPException(409, "Session files are in use. Close them and retry.") from exc
+            db.execute(
+                "DELETE FROM jobs WHERE json_extract(body,'$.request.analysis_id')=?", (str(key),)
+            )
             db.execute("DELETE FROM jobs WHERE id=?", (str(key),))
 
     @contextmanager
     def stream(self, key: UUID, mode: str):
         with self.condition:
-            if self.get(key).status != "ready":
+            job = self.get(key)
+            if job.status != "ready" or job.kind != "preview":
                 raise HTTPException(409, "Preview is not ready.")
             path = self.root / str(key) / f"{mode}.wav"
             if not path.is_file():
@@ -351,7 +508,11 @@ class JobQueue:
                 task = next(iter(self.active.values()))
                 job = task.job
                 job.status = "running"
-                job.message = "Synthesizing two tracks" if task.demo else "Decoding both files"
+                job.message = (
+                    "Planning playlist"
+                    if job.kind == "plan"
+                    else ("Synthesizing tracks" if task.demo else "Decoding files")
+                )
                 # Publish the claim before a cancel can mistake this task for queued work.
                 try:
                     self.store(job, task.demo)
@@ -392,11 +553,13 @@ class JobQueue:
         if job.status == "ready":
             try:
                 self.store(job, task.demo)
+                job._sections.clear()
                 return
             except sqlite3.Error:
                 log.exception("Cannot save session %s", job.id)
                 job.status, job.result = "failed", None
                 job.message = "Could not save previews. Check local storage and retry."
+        job._sections.clear()
         try:
             remove(self.root / str(job.id))
         except OSError:
@@ -416,32 +579,59 @@ class JobQueue:
     def process(self, task: Task):
         job = task.job
         directory = self.root / str(job.id)
+        if job.kind == "plan":
+            request = job.request
+            analysis = self.ready(request.analysis_id, "analysis")
+            sources = []
+            for track in analysis.result["tracks"]:
+                task.checkpoint()
+                data = self.cached_analysis(track["sha256"])
+                if data is None:
+                    raise ValueError("Playlist analysis expired. Analyze the tracks again.")
+                sources.append(Source(data, track["duration"]))
+            return build_plan(request, sources, self.cutoff, lambda msg: self.progress(task, msg))
+
         tracks, signals, analyses = [], [], []
+        batch = job.kind == "analysis"
         for i, item in enumerate(job.files):
             task.checkpoint()
             source = directory / f"input-{i}"
             if task.demo:
                 source = source.with_suffix(".wav")
-                create(source, job.settings.incoming if i else job.settings.outgoing)
+                create(
+                    source,
+                    DEMO_ORDER[i]
+                    if batch
+                    else (job.settings.incoming if i else job.settings.outgoing),
+                )
             item.status = "decoding"
-            self.progress(task, f"Decoding file · {i + 1} of 2")
+            self.progress(task, f"Decoding file · {i + 1} of {len(job.files)}")
             try:
                 audio, item.warnings = decode(source)
                 task.checkpoint()
                 with source.open("rb") as handle:
                     digest = file_digest(handle, "sha256").hexdigest()
+                if task.expected and digest != task.expected[i]:
+                    raise ValueError(
+                        "This file does not match the planned track. Analyze the playlist again."
+                    )
                 item.status = "analyzing"
-                self.progress(task, f"Analyzing rhythm · {i + 1} of 2")
-                analysis = analyze(audio)
+                self.progress(task, f"Analyzing rhythm · {i + 1} of {len(job.files)}")
+                analysis = (
+                    job._sections.get(digest) or self.cached_analysis(digest) or analyze(audio)
+                )
+                if batch:
+                    job._sections[digest] = analysis
             except ValueError as exc:
                 item.status, item.error = "failed", str(exc)
                 continue
             finally:
                 source.unlink(missing_ok=True)
             item.status = "ready"
-            signals.append(audio)
-            analyses.append(analysis)
-            region = analysis.outro if i == 0 else analysis.intro
+            if not batch:
+                signals.append(audio)
+                analyses.append(analysis)
+            region = analysis.outro if i == 0 and not batch else analysis.intro
             tracks.append(
                 Track(
                     id=uuid4(),
@@ -452,14 +642,18 @@ class JobQueue:
                     warnings=item.warnings,
                 ).model_dump(mode="json")
             )
+            del audio
         errors = [f"{item.name} · {item.error}" for item in job.files if item.error]
         if errors:
             raise ValueError(" ".join(errors))
+        if batch:
+            return {"tracks": tracks, "demo": task.demo, "version": ANALYSIS_VERSION}
         self.progress(task, "Rendering both previews")
         result = render(
             *signals,
             *analyses,
             directory,
+            planned=task.planned,
             checkpoint=task.checkpoint,
             max_bytes=WORKSPACE,
             **job.settings.model_dump(include={"tolerance", "end", "entry"}),

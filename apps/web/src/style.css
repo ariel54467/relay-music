@@ -587,6 +587,30 @@ h3,
   accent-color: var(--lime);
   margin-right: 4px;
 }
+.playlist .planning {
+  background: var(--bg);
+  padding: 11px 13px;
+  border-radius: 10px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.playlist .planning strong,
+.playlist .edge-score {
+  color: var(--lime);
+  font-variant-numeric: tabular-nums;
+}
+.playlist .planning button {
+  background: #303238;
+  padding: 9px 12px;
+}
+.playlist button.optimize {
+  color: #151b10;
+  background: var(--lime);
+}
+.playlist [role='alert'] {
+  overflow-wrap: anywhere;
+}
 .playlist .preview-pair {
   color: var(--lime);
   background: #2d3924;

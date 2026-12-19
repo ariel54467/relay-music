@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from math import exp, isfinite, log, log10, sqrt
 
 from ..audio.analysis import Analysis, Section
-from ..audio.cues import Candidate, candidates, select
+from ..audio.cues import Candidate, candidates, eligible
 from ..audio.features import ANALYSIS_RATE, FRAME, Key
 
 
@@ -133,13 +133,13 @@ def score_edge(
     entry: float | None = None,
     weights: Weights = DEFAULT_WEIGHTS,
 ) -> tuple[Candidate, Score] | None:
-    """Rank all four-bar pairs, then enforce protected boundaries or explicit edits."""
-    options = candidates(a, b, length_a, length_b)
+    """Rank only pairs eligible under the protected boundaries or explicit edits."""
+    options = [c for c in candidates(a, b, length_a, length_b) if eligible(c, b, end, entry)]
     scores = {c: score_cue(a.outro, b.intro, c, weights) for c in options}
     options.sort(key=lambda c: -scores[c].heuristic_out_of_100)
-    chosen = select(options, b, end, entry)
-    if chosen is None:
+    if not options:
         return None
+    chosen = options[0]
     # The editor can round a beat-aligned suggestion. Score the exact times rendered.
     stop = chosen.end if end is None else end
     start = chosen.entry if entry is None else entry

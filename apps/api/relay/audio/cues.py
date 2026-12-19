@@ -90,18 +90,8 @@ def candidates(a: Analysis, b: Analysis, length_a: float, length_b: float):
     )
 
 
-def select(options, b, end=None, entry=None):
-    for cue in options:
-        # Automatic mode may trim quiet samples. A deliberate edit may remove music.
-        if end is None:
-            if cue.skipped_out > 0:
-                continue
-        elif abs(cue.end - end) > EDIT_EPSILON:
-            continue
-        if entry is None:
-            if cue.entry != b.start:
-                continue
-        elif abs(cue.entry - entry) > EDIT_EPSILON:
-            continue
-        return cue
-    return None
+def eligible(cue: Candidate, b: Analysis, end=None, entry=None) -> bool:
+    # Automatic mode may trim quiet samples. A deliberate edit may remove music.
+    tail = cue.skipped_out == 0 if end is None else abs(cue.end - end) <= EDIT_EPSILON
+    head = cue.entry == b.start if entry is None else abs(cue.entry - entry) <= EDIT_EPSILON
+    return tail and head

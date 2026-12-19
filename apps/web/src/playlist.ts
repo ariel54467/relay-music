@@ -1,4 +1,16 @@
+import { requestJob, upload, type Job, type Pair } from './audio'
+
 export type Source = { name: string; file?: File; demo?: number; bpm?: number }
+type Analysis = { id: string; sources: number[] }
+type Plan = {
+  id: string
+  order: number[]
+  edges: Pair['plan'][]
+  baseline: number
+  total: number
+  method: 'preserved' | 'exact' | 'heuristic'
+  adjusted: number
+}
 export type Entry = {
   id: number
   name: string
@@ -11,6 +23,9 @@ export type Playlist = {
   entries: Entry[]
   preserve: boolean
   lockFirst: boolean
+  analysis?: Analysis
+  plan?: Plan
+  before?: Entry[]
 }
 export type Selection = { list: Playlist; index: number }
 export const manifest = (f: File) => /\.m3u8?$/i.test(f.name)
@@ -79,5 +94,53 @@ export function move(list: Playlist, from: number, to: number) {
     return list
   const entries = [...list.entries]
   entries.splice(to, 0, entries.splice(from, 1)[0])
-  return { ...list, entries }
+  return { ...list, entries, plan: undefined, before: undefined }
+}
+
+export async function planPlaylist(
+  list: Playlist,
+  signal: AbortSignal,
+  report: (job: Job<unknown>) => void,
+) {
+  const used = [...new Set(list.entries.map((e) => e.source!))].sort((a, b) => a - b)
+  const demo = list.sources[0].demo !== undefined
+  let analysis = list.analysis
+  if (!analysis || !used.every((i) => analysis!.sources.includes(i))) {
+    const sources = demo ? list.sources.map((_, i) => i) : used
+    const result = await requestJob<{ version: string }>(
+      demo ? '/api/v1/analysis/demo' : '/api/v1/analysis',
+      demo ? {} : { body: upload(sources.map((i) => list.sources[i].file!)) },
+      signal,
+      report,
+    )
+    if (!result) return null
+    analysis = { id: result.id, sources }
+  }
+  const entries = list.entries.map((e) => ({
+    id: e.id,
+    source: analysis.sources.indexOf(e.source!),
+  }))
+  const plan = await requestJob<Plan>(
+    '/api/v1/plans',
+    {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        analysis_id: analysis.id,
+        entries,
+        preserve: list.preserve,
+        lock_first: list.lockFirst,
+      }),
+    },
+    signal,
+    report,
+  )
+  if (!plan) return null
+  const byId = new Map(list.entries.map((e) => [e.id, e]))
+  return {
+    ...list,
+    before: list.entries,
+    entries: plan.order.map((id) => byId.get(id)!),
+    analysis,
+    plan,
+  }
 }

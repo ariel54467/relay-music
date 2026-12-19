@@ -83,7 +83,8 @@ export default function Sessions({
             {' of ' + mib(library.limit_bytes)}
           </p>
           <p>
-            Deleting removes both previews and their local record. Your source files stay intact.
+            Deleting an analysis also removes its plans. Saved previews are separate. Your source
+            files stay intact.
           </p>
         </>
       )}
@@ -96,9 +97,10 @@ export default function Sessions({
           return (
             <li key={id} className="row">
               <div className="min-w-0">
-                <h3 title={names.join(' → ')}>{names.join(' → ') || 'Previous import'}</h3>
+                <h3 title={names.join(' → ')}>{names.join(' → ') || 'Playlist plan'}</h3>
                 <p>
                   {current === id ? 'Current · ' : session.demo ? 'Demo · ' : ''}
+                  {session.kind === 'analysis' ? 'Analysis · ' : ''}
                   {status} · {mib(session.size_bytes)}
                 </p>
               </div>

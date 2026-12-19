@@ -57,15 +57,16 @@ export type FileResult = {
   error: string | null
   warnings: string[]
 }
-export type Job = {
+export type Job<T = Pair> = {
   id: string
   status: Status
   message: string
   files: FileResult[]
-  result?: Pair
+  result?: T
 }
 export type Session = {
   id: string
+  kind: 'analysis' | 'plan' | 'preview'
   status: Status
   names: string[]
   demo: boolean
@@ -134,16 +135,29 @@ export async function loadPair(
   report: (job: Job) => void,
   settings = defaultSettings,
   demo?: number[],
+  planned?: { id: string; index: number },
 ) {
+  const url = planned
+    ? '/api/v1/render/' + planned.id + '/' + planned.index
+    : (files ? '/api/tracks' : '/api/demo') + cueQuery(settings, demo)
+  return requestJob<Pair>(url, files ? { body: upload(files) } : {}, signal, report)
+}
+
+export function upload(files: File[]) {
   const body = new FormData()
-  files?.forEach((file) => body.append('files', file))
-  let response = await fetch((files ? '/api/tracks' : '/api/demo') + cueQuery(settings, demo), {
-    method: 'POST',
-    body: files ? body : undefined,
-    signal,
-  })
+  files.forEach((file) => body.append('files', file))
+  return body
+}
+
+export async function requestJob<T>(
+  url: string,
+  options: RequestInit,
+  signal: AbortSignal,
+  report: (job: Job<T>) => void,
+): Promise<(T & { id: string }) | null> {
+  let response = await fetch(url, { ...options, method: 'POST', signal })
   while (true) {
-    const job: Job = await (await checked(response)).json()
+    const job: Job<T> = await (await checked(response)).json()
     signal.throwIfAborted()
     if (job.status === 'failed') throw new ImportError(job.message, job.files)
     if (job.status === 'cancelled') return null

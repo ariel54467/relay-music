@@ -16,12 +16,15 @@ from .audio.fixtures import CATALOG, DEMO_ORDER
 from .audio.mix import ENGINE
 from .audio.stretch import available
 from .jobs import MIB, FileResult, Job, JobQueue, Library, Settings
+from .planning.playlist import PlanRequest
+from .planning.sequence import DEFAULT_CUTOFF, MAX_CUTOFF, MAX_ENTRIES
 
 BASE = Path(__file__).resolve().parents[3]
 DATA = Path(os.getenv("RELAY_DATA", BASE / ".relay" / "audio")).resolve()
 LIMIT = int(os.getenv("RELAY_FILE_MB", "48")) * MIB
 DISK_LIMIT = int(os.getenv("RELAY_DISK_MB", "512")) * MIB
 MAX_JOBS = int(os.getenv("RELAY_MAX_JOBS", "3"))
+CUTOFF = int(os.getenv("RELAY_EXACT_CUTOFF", str(DEFAULT_CUTOFF)))
 ORIGINS = {
     f"http://{host}:{port}"
     for host in ("localhost", "127.0.0.1")
@@ -34,7 +37,9 @@ async def lifespan(app):
     if min(MAX_JOBS, LIMIT, DISK_LIMIT) < 1:
         raise ValueError("Relay job, file and disk limits must be positive.")
     app.state.uploads = BoundedSemaphore(MAX_JOBS)
-    app.state.jobs = JobQueue(DATA, MAX_JOBS, DISK_LIMIT)
+    if not 2 <= CUTOFF <= MAX_CUTOFF:
+        raise ValueError(f"Set RELAY_EXACT_CUTOFF between 2 and {MAX_CUTOFF}.")
+    app.state.jobs = JobQueue(DATA, MAX_JOBS, DISK_LIMIT, CUTOFF)
     try:
         yield
     finally:
@@ -50,12 +55,17 @@ async def local_only(request: Request, call_next):
     origin = request.headers.get("origin")
     if (origin and origin not in ORIGINS) or request.headers.get("sec-fetch-site") == "cross-site":
         return JSONResponse({"detail": "Use the local Relay studio."}, 403)
-    uploading = request.method == "POST" and request.url.path == "/api/tracks"
+    path = request.url.path.rstrip("/")
+    batch = path == "/api/v1/analysis"
+    uploading = request.method == "POST" and (
+        path == "/api/tracks" or batch or path.startswith("/api/v1/render/")
+    )
     if uploading:
         length = request.headers.get("content-length")
-        if not length or not length.isdigit() or int(length) > 2 * LIMIT + 65536:
+        maximum = min(MAX_ENTRIES * LIMIT, DISK_LIMIT) + 1024**2 if batch else 2 * LIMIT + 65536
+        if not length or not length.isdigit() or len(length) > 20 or int(length) > maximum:
             return JSONResponse(
-                {"detail": "Upload two files within the configured size limit."}, 413
+                {"detail": "Upload within the configured size and disk limits."}, 413
             )
         if not app.state.uploads.acquire(blocking=False):
             return JSONResponse({"detail": "Too many uploads. Try again shortly."}, 429)
@@ -109,6 +119,10 @@ def tracks(
     """Poll /api/jobs/{id} for each file's decoding, analysis, warnings and errors."""
     if len(files) != 2:
         raise HTTPException(422, "Select exactly two tracks.")
+    return upload_job(files, settings=settings)
+
+
+def upload_job(files, *, settings=None, preview=None):
     results = []
     for upload in files:
         name = Path((upload.filename or "").replace("\\", "/")).name[:110] or "Untitled"
@@ -125,7 +139,39 @@ def tracks(
             {"detail": "Check the selected files.", "files": [f.model_dump() for f in results]},
             413,
         )
-    return app.state.jobs.submit(results, files, settings=settings)
+    if preview:
+        return app.state.jobs.preview(*preview, files or None)
+    return app.state.jobs.submit(
+        results, files, settings=settings or Settings(), kind="preview" if settings else "analysis"
+    )
+
+
+@app.post("/api/v1/analysis", response_model=Job, responses=ADMISSION_ERRORS)
+def analyze_playlist(files: Annotated[list[UploadFile], File()]):
+    """Analyze each selected source once. Reuse source indices for repeated entries."""
+    if not 1 <= len(files) <= MAX_ENTRIES:
+        raise HTTPException(422, f"Select one to {MAX_ENTRIES} source files.")
+    return upload_job(files)
+
+
+@app.post("/api/v1/analysis/demo", response_model=Job, responses=ADMISSION_ERRORS)
+def analyze_demo():
+    """Analyze the five generated sources in their original playlist order."""
+    return app.state.jobs.analyze_demo()
+
+
+@app.post("/api/v1/plans", response_model=Job, responses=ADMISSION_ERRORS)
+def playlist_plan(request: PlanRequest):
+    """Plan an ordered set of distinct occurrences against completed analysis."""
+    return app.state.jobs.playlist(request)
+
+
+@app.post("/api/v1/render/{plan_id}/{index}", response_model=Job, responses=ADMISSION_ERRORS)
+def render_planned(
+    plan_id: UUID, index: int, files: Annotated[list[UploadFile] | None, File()] = None
+):
+    """Render a zero-based planned edge. Resubmit its two source files for local imports."""
+    return upload_job(files or [], preview=(plan_id, index))
 
 
 @app.get("/api/jobs/{job_id}", response_model=Job, responses=NOT_FOUND)

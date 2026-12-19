@@ -9,6 +9,7 @@ from . import RATE
 from .features import ANALYSIS_RATE, MIN_ATTACK, Features, extract
 
 HOP = 128
+ANALYSIS_VERSION = "3"
 
 
 @dataclass(frozen=True)
@@ -33,7 +34,7 @@ class Analysis:
     outro: Section
     start: float
     end: float
-    version: str = "3"
+    version: str = ANALYSIS_VERSION
 
 
 def section(y: np.ndarray, offset: float) -> Section:
