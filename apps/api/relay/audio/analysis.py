@@ -6,8 +6,8 @@ import soxr
 from scipy.stats import theilslopes
 
 from . import RATE
+from .features import ANALYSIS_RATE, MIN_ATTACK, Features, extract
 
-ANALYSIS_RATE = RATE // 2
 HOP = 128
 
 
@@ -23,6 +23,8 @@ class Section:
     supported: list[bool] = field(default_factory=list)
     sustain: list[float] = field(default_factory=list)
     ambiguous: bool = False
+    features: Features | None = None
+    offset: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -31,20 +33,21 @@ class Analysis:
     outro: Section
     start: float
     end: float
-    version: str = "2"
+    version: str = "3"
 
 
 def section(y: np.ndarray, offset: float) -> Section:
-    empty = Section(None, [], [])
-    if np.max(np.abs(y)) < 0.0001:
-        return empty
+    if not len(y) or np.max(np.abs(y)) < 0.0001:
+        return Section(None, [], [], offset=offset)
     strength = librosa.onset.onset_strength(y=y, sr=ANALYSIS_RATE, hop_length=HOP)
+    features = extract(y, strength, HOP)
+    empty = Section(None, [], [], features=features, offset=offset)
     _, positions = librosa.beat.beat_track(
         onset_envelope=strength, sr=ANALYSIS_RATE, hop_length=HOP, trim=False
     )
     # Reject extrapolated tracker ticks with no onset support.
     peaks = np.array([strength[max(0, i - 2) : i + 3].max() for i in positions])
-    if not len(peaks) or not peaks.max():
+    if np.count_nonzero(peaks >= MIN_ATTACK) < 9:
         return empty
     times = positions[peaks > 0.07 * peaks.max()] * HOP / ANALYSIS_RATE
     if len(times) < 9:
@@ -112,6 +115,8 @@ def section(y: np.ndarray, offset: float) -> Section:
         supported.tolist(),
         sustain,
         ambiguous,
+        features,
+        offset,
     )
 
 
@@ -121,9 +126,13 @@ def analyze(stereo: np.ndarray) -> Analysis:
     audible = np.max(np.abs(stereo), axis=1) > 0.0001
     if not audible.any():
         raise ValueError("This track is silent. Choose a file with audible music.")
+    intro = section(mono[:limit], 0)
+    outro = (
+        intro if len(mono) <= limit else section(mono[-limit:], (len(mono) - limit) / ANALYSIS_RATE)
+    )
     return Analysis(
-        section(mono[:limit], 0),
-        section(mono[-limit:], max(0, len(mono) - limit) / ANALYSIS_RATE),
+        intro,
+        outro,
         float(np.argmax(audible) / RATE),
         float((len(audible) - np.argmax(audible[::-1])) / RATE),
     )

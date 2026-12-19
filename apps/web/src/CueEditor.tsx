@@ -11,6 +11,7 @@ export default function CueEditor({ pair, onClose, onApply }: Props) {
     dialog.current?.showModal()
   }, [])
   const { cues, tracks } = pair
+  const score = pair.plan.score
   const skipOut = Math.max(0, cues.last_sound - (draft.end ?? tracks[0].duration))
   const skipIn = Math.max(0, (draft.entry ?? 0) - cues.first_sound)
   const updated = (['end', 'entry', 'tolerance'] as const).some(
@@ -36,6 +37,26 @@ export default function CueEditor({ pair, onClose, onApply }: Props) {
         Use source times in seconds. Auto keeps the music and may trim silence. Off-beat edits use a
         short fade.
       </p>
+      {score && (
+        <details className="cue-score">
+          <summary>
+            Heuristic score · {score.heuristic_out_of_100.toFixed(1)}/100 for the rendered mix
+          </summary>
+          <p>Each match runs from 0 to 1. Render your edits to update the score.</p>
+          <dl>
+            {Object.entries(score.components).map(([name, value]) => (
+              <div key={name}>
+                <dt>{name === 'phrase' ? 'Phrase alignment' : name}</dt>
+                <dd>{value === null ? 'Unknown' : value.toFixed(2)}</dd>
+              </div>
+            ))}
+          </dl>
+          <p>
+            Evidence coverage {Math.round(score.coverage * 100)}% · Skip multiplier ×
+            {score.edit_factor.toFixed(2)}
+          </p>
+        </details>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -100,6 +121,18 @@ export default function CueEditor({ pair, onClose, onApply }: Props) {
               <p>
                 Confidence · tempo {Math.round(confidence.tempo * 100)}% · phase{' '}
                 {Math.round(confidence.phase * 100)}% · bar {Math.round(confidence.bar * 100)}%
+              </p>
+              <p>
+                {i ? 'Intro' : 'Outro'} key ·{' '}
+                {confidence.key ? (
+                  <>
+                    {confidence.key}
+                    {confidence.key_confidence < 0.4 && ' (tentative)'} · confidence{' '}
+                    {confidence.key_confidence.toFixed(2)}
+                  </>
+                ) : (
+                  'Uncertain'
+                )}
               </p>
               {confidence.missing > 0 && <p>{confidence.missing} missing beat positions</p>}
               {confidence.ambiguous && <p>Possible half or double tempo</p>}

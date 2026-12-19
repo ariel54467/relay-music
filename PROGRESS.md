@@ -1,21 +1,25 @@
 # Relay progress
 
-**December 18, 2026 · Day 05 complete.** Local playlists and a five-track demo are available. [Daily report](docs/reports/day-05.md) · [20-day plan](docs/ROADMAP.md)
+**December 20, 2026 · Day 06 complete.** The cue editor shows section keys, confidence and a [directed heuristic score](docs/scoring.md) for the rendered pair. [Daily report](docs/reports/day-06.md) · [20-day plan](docs/ROADMAP.md)
 
 ## Verified today
 
-Passed 62 Python tests, 7 frontend tests and 6 Edge tests. Playlist state is tab-local. Only selected pairs are analyzed.
+Passed 83 Python tests, 7 frontend tests, 6 Edge workflows, Ruff checks, ESLint, TypeScript and the production build. All 20 directed pairs of distinct demo tracks produced finite scores. Afterglow → Nightfall scored 75.44/100. The final WAV retained all 16 hits at 1.48 ms median absolute error.
+
+Only generated material was checked. Relative major and minor keys remain ambiguous on two sketches. No listening evaluation was performed. The studio still analyzes one selected pair at a time. Automatic sequencing and learning remain inactive.
 
 ## Resume here
 
-**Day 06 · Milestone 2.** Start with section features and scoring tests in the Python service. Verify uncertainty, missing evidence and monotonicity.
+**Day 07 · Milestone 2.** Start with a brute-force oracle in `tests/planning/test_sequence.py` for small directed paths with distinct occurrence IDs and no return edge. Implement subset DP up to the configurable cutoff, then deterministic multi-start greedy search and local improvement. Verify against exhaustive paths and the original-order baseline.
 
-Keep learning inactive. Continue on `feature/relay-studio`. Write the initial implementation report before review, fixes and retesting.
+Continue on `feature/relay-studio`. Write the initial implementation report before review, fixes and retesting.
 
 ## Launch
 
+With the installed environment and built web app, use
+
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
+.\.venv\Scripts\python.exe -m uvicorn relay.main:app --app-dir apps/api --loop asyncio:SelectorEventLoop --host 127.0.0.1 --port 8000
 ```
 
-Open [127.0.0.1:8000](http://127.0.0.1:8000) and click the lime **Play demo** button. Review [the test commands](README.md#development-and-checks) before the next push.
+For Windows setup with working uv, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1`. The [Day 06 report](docs/reports/day-06.md) records the local test workarounds. Open [127.0.0.1:8000](http://127.0.0.1:8000) and click **Play demo**, then **Edit cues** → **Heuristic score**.

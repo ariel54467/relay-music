@@ -117,6 +117,12 @@ def test_local_pair_and_ranges(tmp_path, monkeypatch):
         assert result["status"] == "ready", result["message"]
         data = result["result"]
         assert data["tracks"][0]["name"] == "lead"
+        assert all(
+            s["key"] is None and s["key_confidence"] == 0 for s in data["cues"]["confidence"]
+        )
+        score = data["plan"]["score"]
+        assert score["components"]["harmony"] is None
+        assert 0 < score["heuristic_out_of_100"] <= 75
         assert [item["status"] for item in result["files"]] == ["ready", "ready"]
         assert not list(tmp_path.rglob("input-*"))
         part = client.get(data["smart"]["url"], headers={"Range": "bytes=0-43"})

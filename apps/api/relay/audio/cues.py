@@ -18,10 +18,11 @@ class Candidate:
     exit: float
     end: float
     entry: float
-    support: float
+    support: float | None  # Native fades have no aligned phrase.
     sustain: float
     skipped_out: float
     skipped_in: float
+    incoming_span: float
 
 
 def validate(length_a, length_b, end, entry, tolerance):
@@ -34,7 +35,7 @@ def validate(length_a, length_b, end, entry, tolerance):
 
 
 def regions(section: Section, length: float, edge: float, outgoing: bool):
-    if not section.bpm:
+    if not section.bpm or not isfinite(section.bpm) or section.bpm <= 0:
         return
     span = BEATS * 60 / section.bpm
     for bar in section.bars:
@@ -57,7 +58,7 @@ def regions(section: Section, length: float, edge: float, outgoing: bool):
         if support < 0.875:
             continue
         sustain = sum(section.sustain[window]) / BEATS
-        yield bar, point, support, sustain
+        yield bar, point, support, sustain, span
 
 
 def candidates(a: Analysis, b: Analysis, length_a: float, length_b: float):
@@ -66,10 +67,17 @@ def candidates(a: Analysis, b: Analysis, length_a: float, length_b: float):
     heads = list(regions(b.intro, length_b, b.start, False))
     pairs = [
         Candidate(
-            bar, end, entry, min(sa, sb), ea * eb, max(0, a.end - end), max(0, entry - b.start)
+            bar,
+            end,
+            entry,
+            min(sa, sb),
+            ea * eb,
+            max(0, a.end - end),
+            max(0, entry - b.start),
+            span,
         )
-        for bar, end, sa, ea in tails
-        for _, entry, sb, eb in heads
+        for bar, end, sa, ea, _ in tails
+        for _, entry, sb, eb, span in heads
     ]
     return sorted(
         pairs,

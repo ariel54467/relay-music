@@ -42,6 +42,21 @@ def test_source_tempo_and_downbeats(pair):
             assert window.phase_confidence > 0.8 and window.tempo_confidence > 0.8
 
 
+def test_pair_section_evidence(pair):
+    a, b, aa, bb = pair
+    for window in (aa.intro, aa.outro, bb.intro, bb.outro):
+        features = window.features
+        assert features.loudness_lufs is not None and features.onset_density > 0
+        print("Section key", features.key)
+    assert aa.outro.features.key.name == "A minor"
+    assert bb.intro.features.key.name == "E minor"
+    score = plan(aa, bb, len(a) / RATE, len(b) / RATE).score
+    print("Demo score", score)
+    assert 0 < score.heuristic_out_of_100 <= 100
+    assert score.components["harmony"] == 0.8
+    assert score.components["energy"] and score.components["timbre"]
+
+
 @pytest.mark.skipif(not available(), reason="Requires FFmpeg with Rubber Band")
 def test_percussion_in_rendered_wav(pair, tmp_path):
     before = perf_counter()
@@ -90,6 +105,7 @@ def test_unwarped_fallback(pair, tmp_path, monkeypatch):
     monkeypatch.setattr("relay.audio.mix.available", lambda: False)
     data = render(*pair, tmp_path)
     assert data["plan"]["method"] == "Short fade"
+    assert data["plan"]["score"]["components"]["phrase"] is None
     assert "unavailable" in data["plan"]["reason"]
     signal, rate = sf.read(tmp_path / "smart.wav")
     assert abs(len(signal) / rate - 26.8) < 0.001

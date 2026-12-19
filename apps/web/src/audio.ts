@@ -11,11 +11,19 @@ export type Track = { name: string; duration: number; bpm: number | null; warnin
 export type Settings = { tolerance: number; end: number | null; entry: number | null }
 export const defaultSettings: Settings = { tolerance: 0.03, end: null, entry: null }
 export type Confidence = {
+  key: string | null
+  key_confidence: number
   tempo: number
   phase: number
   bar: number
   missing: number
   ambiguous: boolean
+}
+export type Score = {
+  heuristic_out_of_100: number
+  components: Record<'tempo' | 'harmony' | 'energy' | 'phrase' | 'timbre', number | null>
+  coverage: number
+  edit_factor: number
 }
 export type Pair = Record<Mode, Clip> & {
   demo: boolean
@@ -29,6 +37,7 @@ export type Pair = Record<Mode, Clip> & {
     confidence: Confidence[]
   }
   plan: {
+    score: Score
     method: string
     reason: string
     tempo: number | null

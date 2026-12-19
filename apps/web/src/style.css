@@ -330,6 +330,26 @@ h3,
 .cues > p {
   margin: 8px 0 12px;
 }
+.cue-score {
+  font-size: 13px;
+  margin: 0 0 14px;
+  font-variant-numeric: tabular-nums;
+}
+.cue-score summary {
+  color: var(--lime);
+  font-weight: 700;
+  cursor: pointer;
+}
+.cue-score dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 8px 0;
+}
+.cue-score dt {
+  color: var(--gray);
+  text-transform: capitalize;
+}
 .cues fieldset {
   padding: 15px 0;
   min-width: 0;

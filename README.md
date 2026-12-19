@@ -30,6 +30,8 @@ Clear **Preserve order** to move songs. **Lock first** keeps the first track in 
 
 Click **Edit cues** beside the two track names. Set the last source second to keep from the outgoing song and the first to play from the incoming song. Choose a suggested bar or type a time. The dialog estimates how much music the edit removes. **Auto** preserves detected music. **Render preview** makes the edit audible and keeps the original cut at the natural boundaries. To undo it, choose **Reset cues** and render again.
 
+Expand **Heuristic score** in that dialog to see how the outgoing ending fits the incoming opening. The score out of 100 describes the last rendered mix. It combines tempo (30%), harmony (25%), energy (15%), phrase alignment (20%) and timbre (10%). Missing evidence and skipped music reduce the result. Each side shows an estimated local key or **Uncertain**. Tentative estimates can confuse relative major and minor keys. See [how Relay scores a pair](docs/scoring.md) for the formulas and limitations. Only the selected pair is evaluated. Scores have not been validated against listener preferences.
+
 The tempo slider limits each track to a change of 0–5% in either direction. Try 0% on the demo to hear the native-tempo fallback. The default is 3%. For local files the browser keeps the selected file handles in this tab and resubmits the pair to the loopback service for each edit. The current pair stays available if a new render fails. Reloading the page returns to the demo.
 
 The generated pair has no external samples. No GPU, streaming account or API key is needed. Initial installation downloads dependencies. With the build and environment in place, restart using
@@ -43,8 +45,8 @@ uv run --locked uvicorn relay.main:app --app-dir apps/api --loop asyncio:Selecto
 ```mermaid
 flowchart LR
     F[Generated or local files] --> D[44.1 kHz stereo]
-    D --> A[Mono onset and beat analysis]
-    A --> P[Tempo and 4/4 confidence]
+    D --> A[Mono rhythm and section features]
+    A --> P[Cue scores and separate safety checks]
     P --> R[Offline transition renderer]
     D --> R
     R --> W[Two WAV previews]
@@ -53,7 +55,7 @@ flowchart LR
     W --> U
 ```
 
-The CPU worker analyzes separate 30-second intro and outro windows. It compares four possible accent positions and estimates tempo from interbeat intervals. Missing beats lower the tempo score. Phase confidence measures timing scatter and bar confidence measures the gap between competing accent patterns. These are heuristics. Relay searches complete four-bar regions, requiring onset support for at least 14 of 16 positions. It prioritizes retaining music, then stronger beat support and less simultaneous sustained energy.
+The CPU worker analyzes up to 30 seconds at each end of a track. It compares four possible accent positions and estimates tempo from interbeat intervals. Missing beats lower tempo confidence. Phase confidence measures timing scatter and bar confidence measures the gap between competing accent patterns. Relay scores complete four-bar cue pairs with onset support for at least 14 of 16 positions. Auto chooses the highest-scoring eligible pair that preserves the music.
 
 For a compatible pair, FFmpeg runs Rubber Band with linked stereo channels. A two-second tempo ramp borders the overlap. Equal-power gains blend the sources, then a shared gain keeps both previews below full scale. If tempo is ambiguous, bar evidence is weak, stretching fails or the change exceeds the selected limit, the player explains the short unwarped fade.
 

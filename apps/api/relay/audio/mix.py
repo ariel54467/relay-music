@@ -5,12 +5,13 @@ import numpy as np
 import pyloudnorm as pyln
 import soundfile as sf
 
+from ..planning.score import DEFAULT_WEIGHTS, Score, Weights, score_cue, score_edge
 from . import RATE
 from .analysis import Analysis, Section
-from .cues import BEATS, FADE, candidates, select, validate
+from .cues import BEATS, FADE, Candidate, candidates, validate
 from .stretch import CONTEXT, RAMP, available, stretch
 
-ENGINE = "relay-0.2.2"
+ENGINE = "relay-0.3.0"
 
 
 @dataclass(frozen=True)
@@ -24,12 +25,16 @@ class Transition:
     end: float
     skipped_out: float
     skipped_in: float
+    score: Score
     rate_a: float = 1
     rate_b: float = 1
     version: str = ENGINE
 
 
-def fallback(a, b, end, entry, reason):
+def fallback(a, b, end, entry, reason, weights):
+    cue = Candidate(
+        end - FADE, end, entry, None, 0, max(0, a.end - end), max(0, entry - b.start), FADE
+    )
     return Transition(
         "Short fade",
         reason,
@@ -38,8 +43,9 @@ def fallback(a, b, end, entry, reason):
         end - FADE,
         entry,
         end,
-        max(0, a.end - end),
-        max(0, entry - b.start),
+        cue.skipped_out,
+        cue.skipped_in,
+        score_cue(a.outro, b.intro, cue, weights),
     )
 
 
@@ -62,11 +68,12 @@ def plan(
     *,
     end: float | None = None,
     entry: float | None = None,
+    weights: Weights = DEFAULT_WEIGHTS,
 ) -> Transition:
     validate(length_a, length_b, end, entry, tolerance)
 
     def fade(reason):
-        return fallback(a, b, length_a if end is None else end, entry or 0, reason)
+        return fallback(a, b, length_a if end is None else end, entry or 0, reason, weights)
 
     out, intro = a.outro, b.intro
     if (
@@ -85,8 +92,8 @@ def plan(
     rates = tempo / out.bpm, tempo / intro.bpm
     if max(abs(r - 1) for r in rates) > tolerance:
         return fade("Tempo gap exceeds the stretch limit. Both tempos stay unchanged.")
-    cue = select(candidates(a, b, length_a, length_b), b, end, entry)
-    if cue is None:
+    edge = score_edge(a, b, length_a, length_b, end=end, entry=entry, weights=weights)
+    if edge is None:
         if end is not None or entry is not None:
             return fade(
                 "No steady four-bar blend at these cues. Keeping your edit at native tempo."
@@ -94,18 +101,18 @@ def plan(
         return fade("No steady four-bar blend preserves both boundaries. Keeping the full songs.")
     if not available():
         return fade("Rubber Band is unavailable. Both tempos stay unchanged.")
-    stop = cue.end if end is None else end
-    start = cue.entry if entry is None else entry
+    cue, score = edge
     return Transition(
         "Beat matched",
         "Steady downbeats and close tempos allow a four-bar blend.",
         BEATS * 60 / tempo,
         tempo,
         cue.exit,
-        start,
-        stop,
-        max(0, a.end - stop),
-        max(0, start - b.start),
+        cue.entry,
+        cue.end,
+        cue.skipped_out,
+        cue.skipped_in,
+        score,
         *rates,
     )
 
@@ -180,12 +187,15 @@ def render(
     *,
     end=None,
     entry=None,
+    weights=DEFAULT_WEIGHTS,
     checkpoint=lambda: None,
     max_bytes=None,
 ):
     checkpoint()
     length_a, length_b = len(a) / RATE, len(b) / RATE
-    p = plan(analysis_a, analysis_b, length_a, length_b, tolerance, end=end, entry=entry)
+    p = plan(
+        analysis_a, analysis_b, length_a, length_b, tolerance, end=end, entry=entry, weights=weights
+    )
     beats_a, beats_b = analysis_a.outro.beats, analysis_b.intro.beats
     if p.tempo:
         lo = round((p.exit - CONTEXT) * RATE)
@@ -202,6 +212,7 @@ def render(
                 p.end,
                 p.entry,
                 "Stretch verification failed. Both tempos stay unchanged.",
+                weights,
             )
     if not p.tempo:
         start, stop = round(p.entry * RATE), round(p.end * RATE)
@@ -246,6 +257,10 @@ def render(
                     "bar": s.bar_confidence,
                     "missing": s.missing,
                     "ambiguous": s.ambiguous,
+                    "key": s.features.key.name if s.features and s.features.key else None,
+                    "key_confidence": s.features.key.confidence
+                    if s.features and s.features.key
+                    else 0,
                 }
                 for s in (analysis_a.outro, analysis_b.intro)
             ],
