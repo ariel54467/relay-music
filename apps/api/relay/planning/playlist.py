@@ -21,18 +21,32 @@ class Occurrence(BaseModel):
     source: int = Field(ge=0, lt=MAX_ENTRIES)
 
 
-class PlanRequest(BaseModel):
+class Blend(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    tolerance: float = Field(default=0.03, ge=0, le=0.05)
+    fade: float | None = Field(default=None, ge=0.5, le=6)
+
+
+class CueSettings(Blend):
+    end: float | None = Field(default=None, gt=0)
+    entry: float | None = Field(default=None, ge=0, le=30)
+
+
+class PlanRequest(Blend):
     analysis_id: UUID
     entries: list[Occurrence] = Field(min_length=2, max_length=MAX_ENTRIES)
     preserve: bool = True
     lock_first: bool = False
-    tolerance: float = Field(default=0.03, ge=0, le=0.05)
+    edits: dict[int, CueSettings] = Field(default_factory=dict, max_length=MAX_ENTRIES - 1)
 
     @model_validator(mode="after")
     def distinct(self):
         if len({e.id for e in self.entries}) != len(self.entries):
             raise ValueError("Each playlist position needs a distinct ID.")
+        if self.edits and not self.preserve:
+            raise ValueError("Keep the order when applying individual cue edits.")
+        if self.edits.keys() - {e.id for e in self.entries[:-1]}:
+            raise ValueError("Each edit must reference an outgoing occurrence.")
         return self
 
 
@@ -61,15 +75,32 @@ def build_plan(request: PlanRequest, sources: list[Source], cutoff: int, progres
     @lru_cache(maxsize=2048)
     def edge(i, j):
         a, b = sources[i], sources[j]
-        return plan(a.analysis, b.analysis, a.duration, b.duration, request.tolerance)
+        return plan(
+            a.analysis, b.analysis, a.duration, b.duration, request.tolerance, fade=request.fade
+        )
 
     def safe_path(order):
         transitions = []
         adjusted = 0
-        for left, right in pairwise(order):
+        for pos, (left, right) in enumerate(pairwise(order)):
             i, j = by_id[left], by_id[right]
-            transition = edge(i, j)
+            if left in request.edits:
+                a, b = sources[i], sources[j]
+                transition = plan(
+                    a.analysis,
+                    b.analysis,
+                    a.duration,
+                    b.duration,
+                    **request.edits[left].model_dump(),
+                )
+            else:
+                transition = edge(i, j)
             if transitions and not fits(transitions[-1], transition):
+                if left in request.edits or order[pos - 1] in request.edits:
+                    raise ValueError(
+                        f"Transitions {pos} and {pos + 1} overlap on track {pos + 1}. "
+                        "Shorten the fade or move the cues further apart."
+                    )
                 # Automatic blends leave CONTEXT after the incoming span.
                 # Returning to the natural end leaves room for a short fade.
                 a, b = sources[i], sources[j]
@@ -88,6 +119,7 @@ def build_plan(request: PlanRequest, sources: list[Source], cutoff: int, progres
         total = fsum(t.score.heuristic_out_of_100 for t in transitions)
         return transitions, total, adjusted
 
+    progress("Checking adjacent blends")
     baseline = safe_path(ids)
     chosen = baseline
     order, method = ids, "preserved"
@@ -113,6 +145,7 @@ def build_plan(request: PlanRequest, sources: list[Source], cutoff: int, progres
         "order": order,
         "sources": [by_id[i] for i in order],
         "edges": [asdict(t) for t in edges],
+        "edits": {str(key): value.model_dump() for key, value in request.edits.items()},
         "baseline": baseline[1],
         "total": total,
         "method": method,

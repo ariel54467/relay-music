@@ -1,10 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 import { RotateCcw, SlidersHorizontal, X } from 'lucide-react'
 import { defaultSettings, type Pair, type Settings } from './audio'
+import BlendControls from './BlendControls'
 
-type Props = { pair: Pair; onClose: () => void; onApply: (settings: Settings) => void }
+type Props = {
+  pair: Pair
+  defaults?: Settings
+  analyzeList?: boolean
+  onClose: () => void
+  onApply: (settings: Settings) => void
+}
 
-export default function CueEditor({ pair, onClose, onApply }: Props) {
+export default function CueEditor({
+  pair,
+  defaults = defaultSettings,
+  analyzeList,
+  onClose,
+  onApply,
+}: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [draft, setDraft] = useState(pair.settings)
   useEffect(() => {
@@ -36,6 +49,9 @@ export default function CueEditor({ pair, onClose, onApply }: Props) {
       <p>
         Adjust Smart mix in source seconds. Original cut and Fixed fade keep the natural boundaries.
       </p>
+      {analyzeList && (
+        <p>Saving checks both neighboring blends and analyzes all listed tracks locally.</p>
+      )}
       {score && (
         <details className="cue-score">
           <summary>
@@ -154,62 +170,14 @@ export default function CueEditor({ pair, onClose, onApply }: Props) {
             </fieldset>
           )
         })}
-        <div className="choices blend-mode" role="group" aria-label="Smart mix blend">
-          <button
-            type="button"
-            aria-pressed={draft.fade === null}
-            onClick={() => setDraft({ ...draft, fade: null })}
-          >
-            Auto blend
-          </button>
-          <button
-            type="button"
-            aria-pressed={draft.fade !== null}
-            onClick={() => setDraft({ ...draft, fade: draft.fade ?? 3 })}
-          >
-            Native fade
-          </button>
-        </div>
-        {draft.fade === null ? (
-          <>
-            <label className="row" htmlFor="tolerance">
-              Tempo limit per track
-              <b>±{+(draft.tolerance * 100).toFixed(1)}%</b>
-            </label>
-            <input
-              id="tolerance"
-              type="range"
-              min="0"
-              max="5"
-              step="0.5"
-              value={draft.tolerance * 100}
-              onChange={(e) => setDraft({ ...draft, tolerance: +e.target.value / 100 })}
-            />
-          </>
-        ) : (
-          <>
-            <label className="row" htmlFor="fade">
-              Fade length
-              <b>{draft.fade.toFixed(1)} s</b>
-            </label>
-            <input
-              id="fade"
-              type="range"
-              min="0.5"
-              max="6"
-              step="0.1"
-              value={draft.fade}
-              onChange={(e) => setDraft({ ...draft, fade: Number(e.target.value) })}
-            />
-          </>
-        )}
+        <BlendControls value={draft} onChange={(blend) => setDraft({ ...draft, ...blend })} />
         <p className="skip" role="status">
           {skipOut + skipIn > 0
             ? `Music skipped · ${skipOut.toFixed(2)}s from the ending · ${skipIn.toFixed(2)}s from the opening`
             : 'No music skipped'}
         </p>
         <div className="row">
-          <button type="button" onClick={() => setDraft(defaultSettings)}>
+          <button type="button" onClick={() => setDraft(defaults)}>
             <RotateCcw /> Reset cues
           </button>
           <button className="primary" type="submit" disabled={!updated}>

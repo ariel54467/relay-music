@@ -4,6 +4,7 @@ import {
   cancelJob,
   clock,
   ImportError,
+  presetName,
   type FileResult,
   type Job,
   type Mode,
@@ -18,6 +19,7 @@ import {
   type Selection,
 } from './playlist'
 import PreviewControls from './PreviewControls'
+import BlendControls from './BlendControls'
 
 type Props = {
   initial: Playlist
@@ -136,6 +138,17 @@ function PlaylistEditor({
           Lock first
         </label>
       </fieldset>
+      <details className="playlist-blend">
+        <summary>Playlist blend · {presetName(list.blend)}</summary>
+        <fieldset disabled={busy}>
+          <BlendControls value={list.blend} onChange={(blend) => change({ ...list, blend })} />
+        </fieldset>
+      </details>
+      {plan && Object.keys(plan.edits).length > 0 && (
+        <p className="edit-warning">
+          Changing order, locks or playlist blend clears individual cue edits.
+        </p>
+      )}
       <div className="planning row">
         {busy ? (
           <>
@@ -219,6 +232,7 @@ function PlaylistEditor({
                       ))}
                       {edge && (
                         <p className="edge-score">
+                          {plan?.edits[entry.id] && 'Edited · '}
                           {edge.method} · {edge.score.heuristic_out_of_100.toFixed(1)}/100
                         </p>
                       )}

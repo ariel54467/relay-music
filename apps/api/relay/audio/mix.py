@@ -11,7 +11,7 @@ from .analysis import Analysis, Section
 from .cues import BEATS, FADE, Candidate, candidates, validate
 from .stretch import CONTEXT, RAMP, available, stretch
 
-ENGINE = "relay-0.5.0"
+ENGINE = "relay-0.6.0"
 PREVIEWS = ("original", "fixed", "smart")
 FIXED_FADE = 4.0
 

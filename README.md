@@ -34,6 +34,10 @@ The order dialog shows analysis progress for each source. Repeated appearances s
 
 After loading a pair, select any other transition in the sidebar or swipe across the list on narrow screens. With a transition or **Preview** button focused, use the arrow keys to browse, Home or End to jump, and Enter to load. With **Preserve order** cleared, Alt + ↑ or Alt + ↓ on a **Preview** button moves its outgoing song. On the main editor background, Space toggles playback and ← or → seeks two seconds. A failed preview keeps the previous pair and offers **Retry playlist**.
 
+### Set a playlist blend
+
+Expand **Playlist blend** in the order dialog. **Balanced** allows tempo changes up to 3% per track. **Gentle** caps them at 1%. **Native fade** blends for three seconds at the original tempos. Adjust the slider for custom settings. Score the order or optimize it to compare the results.
+
 ### Edit a transition
 
 Click **Edit cues** beside the two track names. Set the last source second to keep from the outgoing song and the first to play from the incoming song. Drag the cue sliders, choose a suggested bar or type a time. The dialog estimates how much music the edit removes. **Auto** preserves detected music. **Render preview** makes the edit audible and keeps the original cut at the natural boundaries. To undo it, choose **Reset cues** and render again.
@@ -47,6 +51,8 @@ The generated pair has no external samples. No GPU, streaming account or API key
 ```powershell
 uv run --locked uvicorn relay.main:app --app-dir apps/api --loop asyncio:SelectorEventLoop --host 127.0.0.1 --port 8000
 ```
+
+On a playlist, rendering an edit checks the surrounding blends and keeps the current order. This analyzes the listed sources locally if needed. Repeated songs can have different cues. **Reset cues** returns that transition to the playlist defaults. Changing the order, locks or playlist blend clears individual edits. A failed edit leaves the last preview and its WAV link available.
 
 ## How the audio moves
 

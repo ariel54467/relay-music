@@ -1,5 +1,14 @@
 import { expect, test } from 'vitest'
-import { clock, relative, cueQuery, defaultSettings } from './audio'
+import { clock, relative, cueQuery, defaultSettings, presetName, presets } from './audio'
+
+test('presets have distinct settings and report custom adjustments', () => {
+  expect(cueQuery({ ...defaultSettings, ...presets.Balanced })).toBe('')
+  expect(cueQuery({ ...defaultSettings, ...presets.Gentle })).toBe('?tolerance=0.01')
+  expect(cueQuery({ ...defaultSettings, ...presets['Native fade'] })).toBe('?fade=3')
+  for (const [name, value] of Object.entries(presets)) expect(presetName(value)).toBe(name)
+  expect(presetName({ tolerance: 0.02, fade: null })).toBe('Custom')
+  expect(presetName({ tolerance: 0.03, fade: 2 })).toBe('Custom')
+})
 
 test('transport time floors only complete seconds', () => {
   expect(clock(0)).toBe('0:00')

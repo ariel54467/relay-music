@@ -43,3 +43,28 @@ def test_overlap_on_native_source_clock(monkeypatch):
     assert not fits(replace(edge, rate_b=1.01), edge)
     assert not fits(edge, replace(edge, rate_a=1.01))
     assert not fits(replace(edge, entry=0.01), edge)
+
+
+@pytest.mark.parametrize("edited", [20, 21])
+def test_both_neighbors_reject_a_conflicting_edit(edited, monkeypatch):
+    monkeypatch.setattr("relay.audio.mix.available", lambda: True)
+    data = request().model_dump()
+    data["edits"] = {edited: {"entry": 8, "fade": 6} if edited == 20 else {"end": 12, "fade": 6}}
+    with pytest.raises(ValueError, match="Transitions 1 and 2 overlap on track 2"):
+        build_plan(PlanRequest(**data), [regular(20)] * 3, 12, lambda _: None)
+
+
+def test_repeated_occurrences_can_have_different_edits():
+    data = request().model_dump()
+    for e in data["entries"]:
+        e["source"] = 0
+    data.update(fade=3, edits={20: {"fade": 1.5, "entry": 2}})
+    plan = build_plan(PlanRequest(**data), [regular(32)], 12, lambda _: None)
+    assert plan["order"] == (20, 21, 22)
+    assert [edge["overlap"] for edge in plan["edges"]] == [1.5, 3]
+    assert [edge["entry"] for edge in plan["edges"]] == [2, 0]
+    assert list(plan["edits"]) == ["20"]
+    with pytest.raises(ValueError):
+        PlanRequest(**{**data, "preserve": False})
+    with pytest.raises(ValueError):
+        PlanRequest(**{**data, "edits": {22: {"fade": 1}}})

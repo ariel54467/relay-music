@@ -1,4 +1,14 @@
-import { requestJob, upload, type Job, type Pair, type Track } from './audio'
+import {
+  defaultSettings,
+  presets,
+  requestJob,
+  upload,
+  type Blend,
+  type Job,
+  type Pair,
+  type Settings,
+  type Track,
+} from './audio'
 
 export type Source = { name: string; file?: File; demo?: number; bpm?: number }
 type Analysis = { id: string; sources: number[]; tracks: Track[] }
@@ -6,6 +16,7 @@ type Plan = {
   id: string
   order: number[]
   edges: Pair['plan'][]
+  edits: Record<string, Settings>
   baseline: number
   total: number
   method: 'preserved' | 'exact' | 'heuristic'
@@ -23,6 +34,7 @@ export type Playlist = {
   entries: Entry[]
   preserve: boolean
   lockFirst: boolean
+  blend: Blend
   analysis?: Analysis
   plan?: Plan
   before?: Entry[]
@@ -40,6 +52,7 @@ export function playlist(sources: Source[]): Playlist {
     sources,
     preserve: true,
     lockFirst: false,
+    blend: presets.Balanced,
     entries: sources.map(({ name }, id) => ({ id, name, source: id, matches: [id] })),
   }
 }
@@ -63,7 +76,7 @@ export function localPlaylist(files: File[], text?: string): Playlist {
     if (matches.length === 1) return { id, name, source: matches[0], matches }
     return { id, name, source: null, issue: matches.length ? 'ambiguous' : 'missing', matches }
   })
-  return { sources, entries, preserve: true, lockFirst: false }
+  return { sources, entries, preserve: true, lockFirst: false, blend: presets.Balanced }
 }
 
 export async function readSelection(selection: File[]) {
@@ -126,10 +139,24 @@ export function focusTarget(key: string, index: number, count: number) {
   }
 }
 
+type Edit = { index: number; settings: Settings }
+
+export function planEdits(list: Playlist, edit?: Edit): Record<string, Settings> {
+  if (!edit) return {}
+  const edits = { ...list.plan?.edits }
+  const id = list.entries[edit.index].id
+  const defaults = { ...defaultSettings, ...list.blend }
+  if ((Object.keys(defaults) as (keyof Settings)[]).every((k) => defaults[k] === edit.settings[k]))
+    delete edits[id]
+  else edits[id] = edit.settings
+  return edits
+}
+
 export async function planPlaylist(
   list: Playlist,
   signal: AbortSignal,
   report: (job: Job<unknown>) => void,
+  edit?: Edit,
 ) {
   const used = usedSources(list)
   const demo = list.sources[0].demo !== undefined
@@ -156,8 +183,10 @@ export async function planPlaylist(
       body: JSON.stringify({
         analysis_id: analysis.id,
         entries,
-        preserve: list.preserve,
+        preserve: edit ? true : list.preserve,
         lock_first: list.lockFirst,
+        ...list.blend,
+        edits: planEdits(list, edit),
       }),
     },
     signal,

@@ -92,6 +92,26 @@ def test_local_analysis_cache_repeats_planning_render_and_cleanup(workspace, tmp
         assert len(workspace) == 3
 
 
+def test_replan_uses_new_preview_and_preserves_last_good_plan_on_conflict(workspace):
+    with TestClient(main.app) as client:
+        analysis = wait(client, client.post("/api/v1/analysis", files=files("a", "b")))
+        data = request(analysis["id"])
+        original = wait(client, client.post("/api/v1/plans", json=data))
+        data["edits"] = {"5": {"entry": 3, "fade": 5}}
+        edited = wait(client, client.post("/api/v1/plans", json=data))
+        assert edited["id"] != original["id"]
+        render = wait(
+            client, client.post("/api/v1/render/" + edited["id"] + "/0", files=files("a", "b"))
+        )
+        assert render["result"]["settings"]["fade"] == 5
+        assert render["result"]["smart"]["overlap"] == 5
+        data["edits"]["9"] = {"fade": 6}
+        rejected = wait(client, client.post("/api/v1/plans", json=data), "failed")
+        assert "overlap on track 2" in rejected["message"]
+        assert client.get("/api/jobs/" + edited["id"]).json() == edited
+        assert len(workspace) == 2
+
+
 def test_rejects_stale_invalid_and_failed_sources(workspace, tmp_path, monkeypatch):
     with TestClient(main.app) as client:
         wait(client, client.post("/api/v1/analysis", files=files("a", "invalid")), "failed")

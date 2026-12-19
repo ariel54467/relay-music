@@ -9,13 +9,22 @@ export type Clip = {
   beats: number[][]
 }
 export type Track = { name: string; duration: number; bpm: number | null; warnings: string[] }
-export type Settings = {
-  tolerance: number
-  end: number | null
-  entry: number | null
-  fade: number | null
+export type Blend = { tolerance: number; fade: number | null }
+export type Settings = Blend & { end: number | null; entry: number | null }
+export const presets = {
+  Balanced: { tolerance: 0.03, fade: null },
+  Gentle: { tolerance: 0.01, fade: null },
+  'Native fade': { tolerance: 0.03, fade: 3 },
+} satisfies Record<string, Blend>
+export const defaultSettings: Settings = { ...presets.Balanced, end: null, entry: null }
+
+export function presetName({ fade, tolerance }: Blend) {
+  return (
+    Object.entries(presets).find(
+      ([, value]) => value.fade === fade && (fade !== null || value.tolerance === tolerance),
+    )?.[0] ?? 'Custom'
+  )
 }
-export const defaultSettings: Settings = { tolerance: 0.03, end: null, entry: null, fade: null }
 export type Confidence = {
   key: string | null
   key_confidence: number

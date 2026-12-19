@@ -187,10 +187,7 @@ test('drag cues and adjust a native blend without changing the fixed fade', asyn
   await expect(dialog.getByRole('spinbutton', { name: 'Start incoming at' })).toHaveValue('0.01')
   await dialog.getByRole('button', { name: 'Native fade' }).click()
   await dialog.getByRole('slider', { name: /Fade length/ }).press('End')
-  await expect(dialog.getByRole('button', { name: 'Native fade' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  )
+  await expect(dialog.getByText('Custom', { exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('blend.png'), animations: 'disabled' })
   await dialog.getByRole('button', { name: 'Render preview' }).click()
   await expect(page.getByRole('heading', { name: 'Custom fade' })).toBeVisible({ timeout: 45000 })

@@ -29,6 +29,7 @@ import {
   clock,
   relative,
   loadPair,
+  defaultSettings,
   modes,
   ImportError,
   type FileResult,
@@ -41,14 +42,21 @@ import Artwork from './Artwork'
 import CueEditor from './CueEditor'
 import PlaylistEditor from './PlaylistEditor'
 import TransitionList from './TransitionList'
-import { manifest, playlist, readSelection, type Playlist, type Selection } from './playlist'
+import {
+  manifest,
+  planPlaylist,
+  playlist,
+  readSelection,
+  type Playlist,
+  type Selection,
+} from './playlist'
 import Sessions from './Sessions'
 import '@fontsource-variable/manrope'
 import './style.css'
 
 function Studio() {
   const [pair, setPair] = useState<Pair & { id: string }>()
-  const [job, setJob] = useState<Job>()
+  const [job, setJob] = useState<Job<unknown>>()
   const [sessions, setSessions] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draftList, setDraftList] = useState<Playlist>()
@@ -102,20 +110,36 @@ function Studio() {
     setCancelling(false)
     setError('')
     try {
+      const report = (progress: Job<unknown>) => {
+        setMessage(progress.message)
+        setJob(progress)
+      }
+      if (settings && next) {
+        setMessage('Checking neighboring blends')
+        const list = await planPlaylist(next.list, task.signal, report, {
+          index: next.index,
+          settings,
+        })
+        if (!list) {
+          setCancelled(true)
+          return
+        }
+        next = { list, index: next.index }
+        setJob(undefined)
+        setMessage('Rendering edited transition')
+      }
+      const selected = next
       const data = await loadPair(
         files,
         task.signal,
-        (progress) => {
-          setMessage(progress.message)
-          setJob(progress)
-        },
-        settings,
-        next && !files
-          ? next.list.entries
-              .slice(next.index, next.index + 2)
-              .map((e) => next.list.sources[e.source!].demo!)
+        report,
+        settings ?? (next && { ...defaultSettings, ...next.list.blend }),
+        selected && !files
+          ? selected.list.entries
+              .slice(selected.index, selected.index + 2)
+              .map((e) => selected.list.sources[e.source!].demo!)
           : undefined,
-        !settings && next?.list.plan ? { id: next.list.plan.id, index: next.index } : undefined,
+        next?.list.plan ? { id: next.list.plan.id, index: next.index } : undefined,
       )
       if (task.signal.aborted) return
       if (!data) {
@@ -126,11 +150,7 @@ function Studio() {
       if (!next || settings) setMode('smart')
       setTime(0)
       sources.current = files
-      setSelection(
-        settings && next
-          ? { ...next, list: { ...next.list, plan: undefined, before: undefined } }
-          : next,
-      )
+      setSelection(next)
       setPair(data)
     } catch (e) {
       if (!task.signal.aborted) {
@@ -373,6 +393,8 @@ function Studio() {
       {editing && pair && (
         <CueEditor
           pair={pair}
+          defaults={selection && { ...defaultSettings, ...selection.list.blend }}
+          analyzeList={!!selection && !selection.list.analysis}
           onClose={() => setEditing(false)}
           onApply={(settings) => {
             setEditing(false)
@@ -627,12 +649,18 @@ function Studio() {
                   {job && (
                     <>
                       <ul>
-                        {job.files.map((file, i) => (
-                          <li className="row" key={i}>
-                            <span title={file.name}>{file.name}</span>
-                            <span>{file.status}</span>
-                          </li>
-                        ))}
+                        {job.files
+                          .filter(
+                            (file) =>
+                              job.files.length <= 2 ||
+                              ['decoding', 'analyzing'].includes(file.status),
+                          )
+                          .map((file, i) => (
+                            <li className="row" key={i}>
+                              <span title={file.name}>{file.name}</span>
+                              <span>{file.status}</span>
+                            </li>
+                          ))}
                       </ul>
                       <button
                         className="secondary"

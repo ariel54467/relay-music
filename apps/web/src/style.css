@@ -342,8 +342,33 @@ h3,
 .cue-entry input {
   accent-color: var(--violet);
 }
-.cues .blend-mode {
+.blend-settings .blend-mode {
   margin-bottom: 12px;
+  align-items: center;
+}
+.blend-settings .row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 10px;
+  font-size: 14px;
+}
+.blend-settings input[type='range'] {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 14px 0;
+}
+.playlist-blend {
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.playlist-blend summary {
+  cursor: pointer;
+  color: var(--lime);
+  font-weight: 700;
+}
+.playlist .edit-warning {
+  margin-bottom: 10px;
+  color: #ffcea5;
 }
 .cues > p {
   margin: 8px 0 12px;
@@ -392,7 +417,7 @@ h3,
   width: 100%;
   margin: 15px 0;
 }
-.cues .choices {
+.sessions .choices {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;

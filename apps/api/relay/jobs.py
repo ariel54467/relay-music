@@ -21,7 +21,7 @@ from .audio.decode import decode
 from .audio.fixtures import CATALOG, DEMO_ORDER, create
 from .audio.mix import ENGINE, PREVIEWS, Transition, render
 from .audio.stretch import available
-from .planning.playlist import PlanRequest, Source, build_plan
+from .planning.playlist import CueSettings, PlanRequest, Source, build_plan
 from .planning.sequence import DEFAULT_CUTOFF
 
 SECTIONS = TypeAdapter(Analysis)
@@ -55,21 +55,9 @@ class FileResult(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
-class Settings(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+class Settings(CueSettings):
     outgoing: int = Field(default=0, ge=0, lt=len(CATALOG))
     incoming: int = Field(default=1, ge=0, lt=len(CATALOG))
-
-    tolerance: float = Field(
-        default=0.03, ge=0, le=0.05, description="Maximum fractional tempo change per source"
-    )
-    fade: float | None = Field(
-        default=None, ge=0.5, le=6, description="Manual native fade in seconds"
-    )
-    end: float | None = Field(default=None, gt=0, description="Last outgoing source second to keep")
-    entry: float | None = Field(
-        default=None, ge=0, le=30, description="First incoming source second to keep"
-    )
 
 
 class Job(BaseModel):
@@ -341,7 +329,7 @@ class JobQueue:
             key = f"plan:{ANALYSIS_VERSION}:{self.cutoff}:{available()}:{request.model_dump_json()}"
             return self.cached_job(key) or self.submit(
                 [],
-                settings=Settings(tolerance=request.tolerance),
+                settings=Settings(tolerance=request.tolerance, fade=request.fade),
                 kind="plan",
                 request=request,
                 cache_key=key,
@@ -360,7 +348,8 @@ class JobQueue:
             if (demo and uploads) or (not demo and len(uploads or []) != 2):
                 raise HTTPException(422, "Send the planned pair for local files only.")
             positions = job.result["sources"][index : index + 2]
-            settings = job.settings
+            edit = job.request.edits.get(job.result["order"][index])
+            settings = Settings(**edit.model_dump()) if edit else job.settings
             if demo:
                 a, b = (DEMO_ORDER[i] for i in positions)
                 settings = settings.model_copy(update={"outgoing": a, "incoming": b})
