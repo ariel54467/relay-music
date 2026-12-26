@@ -2,7 +2,26 @@
 
 Open **Edit cues** and expand **Heuristic score**. This is a compatibility estimate out of 100 for the rendered Smart mix. An edit takes effect after **Render preview**. It is not a probability or a measure of listening quality.
 
-## Listening windows
+## Adaptive scoring
+
+Choose **Try adaptive** or enable **Adaptive** under **Playlist blend**.
+The planner scores each feasible pair of source intervals before comparing
+playlist orders. The experimental defaults in [AdaptiveWeights](../apps/api/relay/planning/adaptive_score.py)
+are rhythm 20%, phrase and structure 20%, vocal compatibility 15%, harmony 15%,
+energy 10%, frequency 8%, timbre 5%, loudness 4% and emotion 3%.
+
+Each available component contributes its score times confidence times weight.
+The full configured weight sum normalizes the result. Processing and skipped
+content reduce it further. Low confidence, missing evidence and inapplicable
+components have distinct status fields. A cut uses flanking evidence.
+An unresolved severe conflict removes a candidate even if its related
+weight is zero. [Adaptive formulas and uncertainty](adaptive-scoring.md)
+and [rendered audio checks](render-validation.md) describe the two stages.
+Changes in these scores cannot establish a listener preference.
+
+## Legacy listening windows
+
+The following five-component formula remains available for comparison.
 
 For A → B the scorer uses A's last 30 seconds and B's first 30 seconds, or the whole track when shorter. Reversing the pair changes those windows. Analysis runs on the 22,050 Hz mono copy. Rendering still uses stereo at 44,100 Hz.
 

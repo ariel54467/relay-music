@@ -2,6 +2,11 @@
 
 Work starts December 17, 2026. The next 19 sessions start at 19:00 Asia/Taipei, weekends included. These dates are targets. A paused task keeps its number until verified. Finish its review before starting the next one.
 
+Days 01–11 retain their original results. [Day 12](reports/day-12.md)
+adds the adaptive path alongside the established four-bar comparison.
+The rows below retain the target dates. Early implementation of A/B playback
+and storage leaves the human evaluation milestones open.
+
 | Day | Taipei date | Daily task and exit check |
 | --- | --- | --- |
 | **M1** | **Dec 17–20** | **Hear a transition · 4 days** |
@@ -18,17 +23,21 @@ Work starts December 17, 2026. The next 19 sessions start at 19:00 Asia/Taipei, 
 | 09 | Dec 25 | Build the responsive playlist editor with import status, selection, keyboard support and a persistent transport. |
 | 10 | Dec 26 | Compare original, fixed and smart transitions independently of order. Test reorder, cue dragging, blend changes and reset. |
 | 11 | Dec 27 | Replan edited edges, validate neighbors, invalidate stale exports and add tested mode presets and custom settings. |
-| 12 | Dec 28 | Render the full mix in bounded chunks. Stream with range seeking. Export WAV and a matching JSON cue sheet. |
-| 13 | Dec 29 | Audit accessibility, mobile and studio performance. Test optional bass handoff and EQ only after the basic mixer passes. |
+| 12 | Dec 28 | Compare adaptive windows, techniques and feasible playlist neighbors. Validate rendered PCM with bounded retries. Stream an adaptive full mix in bounded chunks with range seeking and verified WAV/JSON offsets. |
+| 13 | Dec 29 | Audit keyboard, accessibility, mobile and 200-entry planning performance. Review bass handoff, EQ, phrase cues and splice quality on authorized recordings. Validate a vocal detector before exposing activity. Keep unreliable emotion estimates unavailable. |
 | **M4** | **Dec 30–Jan 2** | **Learn from comparisons · 4 days** |
-| 14 | Dec 30 | Add blinded, loudness-matched A/B playback, randomization and A/B/tie/skip responses. Check for presentation leaks. |
-| 15 | Dec 31 | Persist anonymous comparisons locally. Separate next-song judgments and within-pair preferences. Test track-disjoint splits and deletion. |
-| 16 | Jan 1 | Implement reproducible logistic and XGBoost comparison commands, schema and evaluation metrics with synthetic pipeline tests only. |
+| 14 | Dec 30 | Audit the shipped randomized A/B player for presentation leaks and loudness bias. Compare original, fixed, legacy and adaptive treatments with consenting listeners. Record counts, ties and skips. |
+| 15 | Dec 31 | Add independent next-song trials with a shared outgoing track. Keep transition and personal judgments separate. Audit track-disjoint splits, duplicate encodings and deletion. |
+| 16 | Jan 1 | Build reproducible logistic regression and XGBoost comparisons and synthetic pipeline tests. Consider neural ranking only with adequate independent human data. |
 | 17 | Jan 2 | Check baseline gates, uncertainty, missing models, safety and held-out evidence. Keep ML inactive without sufficient human results. |
 | **M5** | **Jan 3–5** | **Verify and package · 3 days** |
 | 18 | Jan 3 | Run the adversarial audio and failure matrix, compare measured baselines, profile render time and memory, and separate synthetic from listener results. |
 | 19 | Jan 4 | Verify from a fresh checkout, including lint, build, unit tests, browser demo-to-export, API examples, deletion and Windows dependency checks. |
 | 20 | Jan 5 | Resolve remaining findings, rerun gates and publish the portfolio README, architecture, results, limits, attribution, commands and 60-second walkthrough. |
+
+Future echo, filter, drop, vocal-to-instrumental, stem and generative
+transitions need distinct renderers, safety checks and listening tests before
+they appear in the studio.
 
 ## Daily handoff
 

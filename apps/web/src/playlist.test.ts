@@ -1,14 +1,34 @@
 import { expect, test } from 'vitest'
+import { defaultSettings, presets } from './audio'
 import {
   describeEdge,
   focusTarget,
   localPlaylist,
   move,
+  planEdits,
   readSelection,
   usedSources,
 } from './playlist'
 
 const song = (name: string) => new File(['a'], name)
+
+test('adaptive candidates belong to the outgoing occurrence and reset to playlist defaults', () => {
+  const list = localPlaylist([song('a'), song('b')], 'a\nb\na\nb')
+  const settings = { ...defaultSettings, ...presets.Adaptive, candidate: 'eq-2' }
+  const edits = planEdits(list, { index: 2, settings })
+  expect(Object.keys(edits)).toEqual(['2'])
+  expect(edits[2]).toMatchObject({ adaptive: true, candidate: 'eq-2' })
+  expect(
+    planEdits(
+      { ...list, blend: presets.Adaptive },
+      {
+        index: 2,
+        settings: { ...settings, candidate: null },
+      },
+    ),
+  ).toEqual({})
+  expect(planEdits(list, { index: 0, settings: defaultSettings })).toEqual({})
+})
 
 test('local matching keeps duplicate occurrences and ignores metadata and directories', () => {
   const list = localPlaylist(

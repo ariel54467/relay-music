@@ -12,6 +12,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import feedback
+from .audio import boundary_model
 from .audio.fixtures import CATALOG, DEMO_ORDER
 from .audio.mix import ENGINE
 from .audio.stretch import available
@@ -56,7 +58,7 @@ async def local_only(request: Request, call_next):
     if (origin and origin not in ORIGINS) or request.headers.get("sec-fetch-site") == "cross-site":
         return JSONResponse({"detail": "Use the local Relay studio."}, 403)
     path = request.url.path.rstrip("/")
-    batch = path == "/api/v1/analysis"
+    batch = path == "/api/v1/analysis" or path.startswith("/api/v1/export/")
     uploading = request.method == "POST" and (
         path == "/api/tracks" or batch or path.startswith("/api/v1/render/")
     )
@@ -82,7 +84,14 @@ async def local_only(request: Request, call_next):
 
 @app.get("/api/health")
 def health():
-    return {"decoder": "libsndfile", "stretcher": available(), "model": False, "version": ENGINE}
+    loaded = boundary_model.MODEL is not None
+    return {
+        "decoder": "libsndfile",
+        "stretcher": available(),
+        "model": loaded,
+        "version": ENGINE,
+        "section_model": boundary_model.VERSION if loaded else None,
+    }
 
 
 ADMISSION_ERRORS = {
@@ -122,7 +131,7 @@ def tracks(
     return upload_job(files, settings=settings)
 
 
-def upload_job(files, *, settings=None, preview=None):
+def upload_job(files, *, settings=None, preview=None, export=None):
     results = []
     for upload in files:
         name = Path((upload.filename or "").replace("\\", "/")).name[:110] or "Untitled"
@@ -141,6 +150,8 @@ def upload_job(files, *, settings=None, preview=None):
         )
     if preview:
         return app.state.jobs.preview(*preview, files or None)
+    if export:
+        return app.state.jobs.export_mix(export, files or None)
     return app.state.jobs.submit(
         results, files, settings=settings or Settings(), kind="preview" if settings else "analysis"
     )
@@ -172,6 +183,25 @@ def render_planned(
 ):
     """Render a zero-based planned edge. Resubmit its two source files for local imports."""
     return upload_job(files or [], preview=(plan_id, index))
+
+
+@app.post("/api/v1/export/{plan_id}", response_model=Job, responses=ADMISSION_ERRORS)
+def export_mix(plan_id: UUID, files: Annotated[list[UploadFile] | None, File()] = None):
+    """Export one adaptive plan. Resubmit imports in their original analysis order."""
+    return upload_job(files or [], export=plan_id)
+
+
+def export_path(job_id: UUID, artifact: Literal["mix.wav", "cues.json"]):
+    with app.state.jobs.stream(job_id, artifact) as path:
+        yield path
+
+
+@app.get("/api/v1/exports/{job_id}/{artifact}")
+def exported(path: Annotated[Path, Depends(export_path)]):
+    """Stream or download the rendered WAV or its sample-indexed JSON cue sheet."""
+    return FileResponse(
+        path, media_type="audio/wav" if path.suffix == ".wav" else "application/json"
+    )
 
 
 @app.get("/api/jobs/{job_id}", response_model=Job, responses=NOT_FOUND)
@@ -215,6 +245,35 @@ def preview(job_id: UUID, mode: Literal["original", "fixed", "smart"]):
 def audio(path: Annotated[Path, Depends(preview)]):
     """Fetch a rendered stereo WAV. Supports HTTP Range requests."""
     return FileResponse(path, media_type="audio/wav")
+
+
+@app.post("/api/v1/comparisons/{job_id}")
+def comparison(job_id: UUID):
+    """Randomize two verified excerpts without identifying the processing choices."""
+    return feedback.begin(app.state.jobs, job_id)
+
+
+def audition(trial: UUID, side: Literal["a", "b"]):
+    with feedback.listen(app.state.jobs, trial, side) as path:
+        yield path
+
+
+@app.get("/api/v1/listen/{trial}/{side}")
+def blind_audio(path: Annotated[Path, Depends(audition)]):
+    return FileResponse(path, media_type="audio/wav")
+
+
+@app.post("/api/v1/feedback", status_code=204)
+def rate(response: feedback.Response):
+    """Record one local, randomized within-pair choice or personal judgment."""
+    feedback.save(app.state.jobs, response)
+
+
+@app.delete("/api/v1/feedback", status_code=204)
+def clear_feedback():
+    """Forget all locally saved choices and expire outstanding listening trials."""
+    with app.state.jobs.database() as db:
+        db.execute("DELETE FROM trials")
 
 
 dist = BASE / "apps" / "web" / "dist"

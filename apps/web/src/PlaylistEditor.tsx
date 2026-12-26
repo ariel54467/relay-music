@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type RefObject } from 'react'
-import { ArrowDown, ArrowUp, ListMusic, Sparkles, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Download, ListMusic, Sparkles, X } from 'lucide-react'
 import {
   cancelJob,
   clock,
@@ -11,6 +11,8 @@ import {
   type Pair,
 } from './audio'
 import {
+  renderMix,
+  type ExportedMix,
   focusTarget,
   move,
   planPlaylist,
@@ -18,10 +20,12 @@ import {
   type Playlist,
   type Selection,
 } from './playlist'
+import FullMix from './FullMix'
 import PreviewControls from './PreviewControls'
 import BlendControls from './BlendControls'
 
 type Props = {
+  volume: number
   initial: Playlist
   current?: Selection
   pair?: Pair
@@ -34,6 +38,7 @@ type Props = {
 }
 
 function PlaylistEditor({
+  volume,
   initial,
   current,
   pair,
@@ -44,6 +49,7 @@ function PlaylistEditor({
   onClose,
   onSelect,
 }: Props) {
+  const [mix, setMix] = useState<ExportedMix>()
   const [list, setList] = useState(initial)
   const dialog = useRef<HTMLDialogElement>(null)
   const controller = useRef<AbortController | null>(null)
@@ -69,13 +75,20 @@ function PlaylistEditor({
     setFailures([])
     setList({ ...next, plan: undefined, before: undefined })
   }
-  async function analyze() {
+  async function analyze(exportAudio = false) {
     const task = new AbortController()
     controller.current = task
     setBusy(true)
     setFailures([])
     setError('')
     try {
+      if (exportAudio) {
+        media.current?.pause()
+        const result = await renderMix(list, task.signal, setJob)
+        if (result) setMix(result)
+        else setError('Mix cancelled. The order is unchanged.')
+        return
+      }
       const result = await planPlaylist(list, task.signal, setJob)
       if (result) setList(result)
       else setError('Planning cancelled. The order is unchanged.')
@@ -83,7 +96,7 @@ function PlaylistEditor({
       if (!task.signal.aborted) {
         if (e instanceof ImportError) setFailures(e.results)
         setError(e instanceof Error ? e.message : 'Could not analyze the playlist.')
-        setList({ ...list, analysis: undefined })
+        if (!exportAudio) setList({ ...list, analysis: undefined })
       }
     } finally {
       setJob(undefined)
@@ -190,6 +203,16 @@ function PlaylistEditor({
           </>
         )}
       </div>
+      {!busy && (
+        <button
+          className="secondary mb-2"
+          disabled={unresolved > 0}
+          onClick={() => void analyze(true)}
+        >
+          <Download /> Render full mix
+        </button>
+      )}
+      {mix && <FullMix mix={mix} volume={volume} onClose={() => setMix(undefined)} />}
       {error && <p role="alert">{error}</p>}
       <div className="playlist-items">
         <fieldset disabled={busy} className="min-w-0">
@@ -233,7 +256,15 @@ function PlaylistEditor({
                       {edge && (
                         <p className="edge-score">
                           {plan?.edits[entry.id] && 'Edited · '}
-                          {edge.method} · {edge.score.heuristic_out_of_100.toFixed(1)}/100
+                          {edge.method}
+                          {edge.section_model ? ' · ML' : ''} ·{' '}
+                          {edge.score.heuristic_out_of_100.toFixed(1)}/100
+                          {edge.auto_dj &&
+                            ' · End at ' +
+                              edge.end.toFixed(1) +
+                              's · Skip ' +
+                              (edge.skipped_out + edge.skipped_in).toFixed(1) +
+                              's'}
                         </p>
                       )}
                     </div>

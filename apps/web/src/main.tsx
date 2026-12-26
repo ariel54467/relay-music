@@ -20,7 +20,6 @@ import {
   SkipBack,
   SlidersHorizontal,
   Sparkles,
-  Upload,
   Volume2,
   VolumeX,
 } from 'lucide-react'
@@ -38,15 +37,21 @@ import {
   type Pair,
   type Settings,
 } from './audio'
+import TrackPicker from './TrackPicker'
 import Artwork from './Artwork'
 import CueEditor from './CueEditor'
+import Comparison from './Comparison'
+import FullMix from './FullMix'
 import PlaylistEditor from './PlaylistEditor'
 import TransitionList from './TransitionList'
 import {
+  localPlaylist,
   manifest,
   planPlaylist,
   playlist,
   readSelection,
+  renderMix,
+  type ExportedMix,
   type Playlist,
   type Selection,
 } from './playlist'
@@ -59,6 +64,10 @@ function Studio() {
   const [job, setJob] = useState<Job<unknown>>()
   const [sessions, setSessions] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [comparing, setComparing] = useState(false)
+  const [exported, setExported] = useState<ExportedMix>()
+  const [mixOpen, setMixOpen] = useState(false)
+  const [previousAdaptive, setPreviousAdaptive] = useState<Settings>()
   const [draftList, setDraftList] = useState<Playlist>()
   const [selection, setSelection] = useState<Selection>()
   const [retryList, setRetryList] = useState<Playlist>()
@@ -70,13 +79,18 @@ function Studio() {
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [volume, setVolume] = useState(0.78)
+  const lastVolume = useRef(0.78)
+
+  function changeVolume(next: number) {
+    if (next > 0) lastVolume.current = next
+    setVolume(next)
+  }
   const [message, setMessage] = useState('Preparing demo')
   const [error, setError] = useState('')
   const controller = useRef<AbortController | null>(null)
   const waves = useRef<HTMLDivElement>(null)
   const player = useRef<WaveSurfer | null>(null)
   const media = useRef<HTMLAudioElement>(null)
-  const picker = useRef<HTMLInputElement>(null)
   const autoPlay = useRef(false)
   const clip = pair?.[mode]
   const plan = pair?.plan
@@ -92,79 +106,85 @@ function Studio() {
         ? 'Local pair'
         : 'Night drive'
 
-  const load = useCallback(async (files: File[] | null, settings?: Settings, next?: Selection) => {
-    setCancelled(false)
-    setFailures([])
-    setRetryList(undefined)
-    if (files && files.length !== 2) {
-      setError('Choose exactly two audio files together.')
-      return
-    }
-    controller.current?.abort()
-    const task = new AbortController()
-    controller.current = task
-    media.current?.pause()
-    autoPlay.current = false
-    setMessage(files ? 'Importing tracks' : 'Preparing demo')
-    setJob(undefined)
-    setCancelling(false)
-    setError('')
-    try {
-      const report = (progress: Job<unknown>) => {
-        setMessage(progress.message)
-        setJob(progress)
+  const load = useCallback(
+    async (files: File[] | null, settings?: Settings, next?: Selection, compareFrom?: Settings) => {
+      setCancelled(false)
+      setFailures([])
+      setRetryList(undefined)
+      if (files && files.length !== 2) {
+        setError('Choose exactly two audio files together.')
+        return
       }
-      if (settings && next) {
-        setMessage('Checking neighboring blends')
-        const list = await planPlaylist(next.list, task.signal, report, {
-          index: next.index,
-          settings,
-        })
-        if (!list) {
+      controller.current?.abort()
+      const task = new AbortController()
+      controller.current = task
+      media.current?.pause()
+      autoPlay.current = false
+      setMessage(files ? 'Importing tracks' : 'Preparing demo')
+      setJob(undefined)
+      setCancelling(false)
+      setError('')
+      try {
+        const report = (progress: Job<unknown>) => {
+          setMessage(progress.message)
+          setJob(progress)
+        }
+        if (settings && next) {
+          setMessage('Checking neighboring blends')
+          const list = await planPlaylist(next.list, task.signal, report, {
+            index: next.index,
+            settings,
+          })
+          if (!list) {
+            setCancelled(true)
+            return
+          }
+          next = { list, index: next.index }
+          setJob(undefined)
+          setMessage('Rendering edited transition')
+        }
+        const selected = next
+        const data = await loadPair(
+          files,
+          task.signal,
+          report,
+          settings ?? (next && { ...defaultSettings, ...next.list.blend }),
+          selected && !files
+            ? selected.list.entries
+                .slice(selected.index, selected.index + 2)
+                .map((e) => selected.list.sources[e.source!].demo!)
+            : undefined,
+          next?.list.plan ? { id: next.list.plan.id, index: next.index } : undefined,
+        )
+        if (task.signal.aborted) return
+        if (!data) {
+          if (!settings && next) setRetryList(next.list)
           setCancelled(true)
           return
         }
-        next = { list, index: next.index }
-        setJob(undefined)
-        setMessage('Rendering edited transition')
+        if (!next || settings) setMode('smart')
+        setPreviousAdaptive(compareFrom?.adaptive ? compareFrom : undefined)
+        setExported((current) => (current?.planId === next?.list.plan?.id ? current : undefined))
+        autoPlay.current = !!compareFrom
+        setTime(0)
+        sources.current = files
+        setSelection(next)
+        setPair(data)
+      } catch (e) {
+        if (!task.signal.aborted) {
+          if (!settings && next) setRetryList(next.list)
+          if (e instanceof ImportError) setFailures(e.files)
+          setError(e instanceof Error ? e.message : 'Could not load the tracks.')
+        }
+      } finally {
+        if (!task.signal.aborted) {
+          setJob(undefined)
+          setMessage('')
+        }
       }
-      const selected = next
-      const data = await loadPair(
-        files,
-        task.signal,
-        report,
-        settings ?? (next && { ...defaultSettings, ...next.list.blend }),
-        selected && !files
-          ? selected.list.entries
-              .slice(selected.index, selected.index + 2)
-              .map((e) => selected.list.sources[e.source!].demo!)
-          : undefined,
-        next?.list.plan ? { id: next.list.plan.id, index: next.index } : undefined,
-      )
-      if (task.signal.aborted) return
-      if (!data) {
-        if (!settings && next) setRetryList(next.list)
-        setCancelled(true)
-        return
-      }
-      if (!next || settings) setMode('smart')
-      setTime(0)
-      sources.current = files
-      setSelection(next)
-      setPair(data)
-    } catch (e) {
-      if (!task.signal.aborted) {
-        if (!settings && next) setRetryList(next.list)
-        if (e instanceof ImportError) setFailures(e.files)
-        setError(e instanceof Error ? e.message : 'Could not load the tracks.')
-      }
-    } finally {
-      if (!task.signal.aborted) {
-        setJob(undefined)
-        setMessage('')
-      }
-    }
-  }, [])
+    },
+    [],
+  )
 
   const selectTransition = useCallback(
     (next: Selection) => {
@@ -207,6 +227,51 @@ function Studio() {
       if (task === controller.current) {
         setError(e instanceof Error ? e.message : 'Could not cancel. Try again.')
         setCancelling(false)
+      }
+    }
+  }
+
+  async function fullMix() {
+    if (busy || !pair || (!selection && !sources.current)) return
+    media.current?.pause()
+    autoPlay.current = false
+    if (exported) {
+      setMixOpen(true)
+      return
+    }
+    const task = new AbortController()
+    controller.current = task
+    setMessage('Preparing full mix')
+    setError('')
+    setFailures([])
+    setCancelled(false)
+    setCancelling(false)
+    try {
+      const list = selection?.list ?? localPlaylist(sources.current!)
+      const mix = await renderMix(
+        list,
+        task.signal,
+        (progress) => {
+          setJob(progress)
+          setMessage(progress.message)
+        },
+        selection ? undefined : pair.settings,
+      )
+      if (task.signal.aborted) return
+      if (!mix) setCancelled(true)
+      else {
+        setExported(mix)
+        setMixOpen(true)
+      }
+    } catch (e) {
+      if (!task.signal.aborted) {
+        if (e instanceof ImportError) setFailures(e.files)
+        setError(e instanceof Error ? e.message : 'Could not render the mix.')
+      }
+    } finally {
+      if (!task.signal.aborted) {
+        setJob(undefined)
+        setMessage('')
       }
     }
   }
@@ -290,6 +355,16 @@ function Studio() {
     }
   }
 
+  function switchEngine() {
+    if (!pair || busy) return
+    const { end, entry, tolerance, adaptive } = pair.settings
+    const settings =
+      !adaptive && previousAdaptive
+        ? previousAdaptive
+        : { ...defaultSettings, end, entry, tolerance, adaptive: !adaptive }
+    void load(sources.current, settings, selection, pair.settings)
+  }
+
   const toggle = useCallback(() => {
     if (!clip || busy) return
     if (media.current?.paused) start()
@@ -299,11 +374,19 @@ function Studio() {
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
+        e.defaultPrevented ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.shiftKey ||
         sessions ||
         editing ||
+        comparing ||
+        mixOpen ||
         draftList ||
         busy ||
-        (e.target instanceof HTMLElement && e.target.closest('button,input,a,select,textarea'))
+        (e.target instanceof HTMLElement &&
+          e.target.closest('dialog,button,input,a,select,textarea'))
       )
         return
       if (e.code === 'Space') {
@@ -317,7 +400,7 @@ function Studio() {
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [toggle, sessions, editing, busy, draftList])
+  }, [toggle, sessions, editing, comparing, mixOpen, busy, draftList])
 
   return (
     <>
@@ -356,22 +439,11 @@ function Studio() {
               <HardDrive />
               <span>Sessions</span>
             </button>
-            <button className="primary" disabled={busy} onClick={() => picker.current?.click()}>
-              <Upload />
-              Import tracks
-            </button>
-            <input
-              hidden
-              ref={picker}
-              multiple
-              type="file"
-              accept=".mp3,.flac,.wav,.m3u,.m3u8"
-              aria-label="Choose tracks and an optional playlist"
-              onChange={(e) => {
-                const files = Array.from(e.target.files ?? [])
+            <TrackPicker
+              busy={busy}
+              onImport={(files) => {
                 if (files.length > 2 || files.some(manifest)) void openPlaylist(files)
-                else if (files.length) void load(files)
-                e.target.value = ''
+                else void load(files)
               }}
             />
           </div>
@@ -380,6 +452,7 @@ function Studio() {
       {draftList && (
         <PlaylistEditor
           initial={draftList}
+          volume={volume}
           onClose={closePlaylist}
           onSelect={selectTransition}
           current={selection}
@@ -402,11 +475,24 @@ function Studio() {
           }}
         />
       )}
+      {comparing && pair && (
+        <Comparison pair={pair.id} volume={volume} onClose={() => setComparing(false)} />
+      )}
+      {mixOpen && exported && (
+        <FullMix mix={exported} volume={volume} onClose={() => setMixOpen(false)} />
+      )}
       {sessions && (
         <Sessions
           current={pair?.id}
           onClose={() => setSessions(false)}
           onDelete={(deleted) => {
+            if (
+              deleted.id === exported?.id ||
+              deleted.id === exported?.planId ||
+              deleted.id === selection?.list.analysis?.id ||
+              deleted.id === pair?.id
+            )
+              setExported(undefined)
             if (deleted.id === pair?.id) {
               sources.current = null
               setSelection(undefined)
@@ -523,6 +609,15 @@ function Studio() {
               <TransitionList selection={selection} onSelect={selectTransition} busy={busy} />
             )}
             <div className="mt-auto pt-5">
+              {(selection || (pair && !pair.demo)) && (
+                <button
+                  className="secondary w-full order-button"
+                  disabled={busy}
+                  onClick={() => void fullMix()}
+                >
+                  <Download /> {exported ? 'Open full mix' : 'Render full mix'}
+                </button>
+              )}
               {retryList && (
                 <button
                   className="secondary w-full order-button"
@@ -710,7 +805,13 @@ function Studio() {
                     <h3>{smart ? plan.method : modes[mode]}</h3>
                     <p>
                       {smart
-                        ? plan.reason
+                        ? plan.reason +
+                          (plan.section_model ? ' ML helped rank the exits.' : '') +
+                          (clip.bass_handoff != null
+                            ? ' Bass change at ' +
+                              (clip.start + clip.bass_handoff).toFixed(2) +
+                              ' s.'
+                            : '')
                         : mode === 'fixed'
                           ? 'Four-second crossfade at the natural ending and opening. Both tracks play at native tempo.'
                           : 'Natural ending followed by the full opening, with no overlap or tempo change.'}
@@ -733,6 +834,48 @@ function Studio() {
                     </p>
                   </div>
                 </div>
+                {smart && (
+                  <div className="engine-switch">
+                    <div>
+                      <b>
+                        {pair.settings.adaptive
+                          ? 'Adaptive' +
+                            (plan.bars ? ' · ' + plan.bars + ' bars' : ' · Native tempo')
+                          : pair.settings.fade != null
+                            ? 'Native fade'
+                            : 'Legacy · 4-bar target'}
+                      </b>
+                      {pair.settings.adaptive && (
+                        <small>
+                          {plan.score.heuristic_out_of_100.toFixed(1)}/100 heuristic
+                          {pair.quality?.attempts.length
+                            ? ' · ' + pair.quality.attempts.length + ' rejected'
+                            : ''}
+                          {pair.alternatives?.length ? ' · Alternatives in Edit cues' : ''}
+                        </small>
+                      )}
+                    </div>
+                    {pair.settings.adaptive && pair.comparison && (
+                      <button
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => {
+                          media.current?.pause()
+                          setComparing(true)
+                        }}
+                      >
+                        <Headphones /> Blind A/B
+                      </button>
+                    )}
+                    <button className="secondary" disabled={busy} onClick={switchEngine}>
+                      {pair.settings.adaptive
+                        ? 'Try legacy 4-bar'
+                        : previousAdaptive
+                          ? 'Restore adaptive'
+                          : 'Try adaptive'}
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </section>
@@ -777,6 +920,7 @@ function Studio() {
               value={time}
               disabled={busy || !clip}
               aria-label="Seek"
+              aria-valuetext={clock(time) + ' of ' + clock(clip?.duration || 0)}
               onChange={(e) => player.current?.setTime(+e.target.value)}
             />
             <span className="clock muted">{clock(clip?.duration || 0)}</span>
@@ -784,7 +928,7 @@ function Studio() {
           <div className="actions flex items-center justify-end gap-2">
             <button
               className="mute"
-              onClick={() => setVolume(volume ? 0 : 0.78)}
+              onClick={() => changeVolume(volume ? 0 : lastVolume.current)}
               aria-label={volume ? 'Mute' : 'Unmute'}
             >
               {volume ? <Volume2 /> : <VolumeX />}
@@ -796,16 +940,19 @@ function Studio() {
               step=".01"
               value={volume}
               aria-label="Volume"
-              onChange={(e) => setVolume(+e.target.value)}
+              aria-valuetext={Math.round(volume * 100) + '%'}
+              onChange={(e) => changeVolume(+e.target.value)}
             />
             <a
               className="secondary"
               aria-disabled={!clip || busy}
               href={busy ? undefined : clip?.url}
+              aria-label="Preview WAV"
+              title="Download preview only"
               download={'Relay-' + mode + '.wav'}
             >
               <Download />
-              WAV
+              <span className="hidden sm:inline">Preview</span> WAV
             </a>
           </div>
         </div>

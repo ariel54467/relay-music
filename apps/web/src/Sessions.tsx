@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { HardDrive, Trash2, X } from 'lucide-react'
 import { cancelJob, getSessions, removeSession, type Library, type Session } from './audio'
+import { deleteRatings } from './feedback'
 
 function mib(bytes: number) {
   return (bytes / 1024 ** 2).toFixed(1) + ' MiB'
@@ -20,6 +21,7 @@ export default function Sessions({
   const [confirm, setConfirm] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [deletedRatings, setDeletedRatings] = useState(false)
 
   useEffect(() => {
     dialog.current?.showModal()
@@ -55,6 +57,20 @@ export default function Sessions({
       setConfirm('')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to update this session.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  async function clearRatings() {
+    setPending(true)
+    setError('')
+    try {
+      await deleteRatings()
+      setDeletedRatings(true)
+      setConfirm('')
+    } catch {
+      setError('Could not delete local ratings. Try again.')
     } finally {
       setPending(false)
     }
@@ -100,7 +116,11 @@ export default function Sessions({
                 <h3 title={names.join(' → ')}>{names.join(' → ') || 'Playlist plan'}</h3>
                 <p>
                   {current === id ? 'Current · ' : session.demo ? 'Demo · ' : ''}
-                  {session.kind === 'analysis' ? 'Analysis · ' : ''}
+                  {session.kind === 'analysis'
+                    ? 'Analysis · '
+                    : session.kind === 'export'
+                      ? 'Full mix · '
+                      : ''}
                   {status} · {mib(session.size_bytes)}
                 </p>
               </div>
@@ -133,6 +153,28 @@ export default function Sessions({
           )
         })}
       </ul>
+      <div className="rating-storage">
+        <h3>Blind A/B ratings</h3>
+        {deletedRatings ? (
+          <p role="status">Local ratings deleted.</p>
+        ) : confirm === 'ratings' ? (
+          <>
+            <p>
+              This will permanently remove all local responses for every listener on this server.
+            </p>
+            <button disabled={pending} onClick={() => setConfirm('')}>
+              Keep ratings
+            </button>
+            <button className="danger" disabled={pending} onClick={() => void clearRatings()}>
+              Confirm removal
+            </button>
+          </>
+        ) : (
+          <button disabled={pending} onClick={() => setConfirm('ratings')}>
+            Remove all ratings
+          </button>
+        )}
+      </div>
     </dialog>
   )
 }

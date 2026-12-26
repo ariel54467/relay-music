@@ -9,7 +9,12 @@ export default defineConfig({
     cwd: '../..',
     url: 'http://127.0.0.1:18000/api/health',
     reuseExistingServer: false,
-    env: { RELAY_DATA: resolve(import.meta.dirname, '../../.relay/test-audio'), RELAY_PORT: '18000' },
+    // Let a verification run use an isolated library without touching prior test sessions.
+    env: {
+      RELAY_DATA:
+        process.env.RELAY_TEST_DATA || resolve(import.meta.dirname, '../../.relay/test-audio'),
+      RELAY_PORT: '18000',
+    },
     timeout: 90000,
   },
   expect: { timeout: 8000 },

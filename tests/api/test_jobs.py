@@ -288,3 +288,17 @@ def test_demo_cache_includes_cue_settings(workspace, monkeypatch):
             "?incoming=5",
         ):
             assert client.post("/api/demo" + query).status_code == 422
+
+
+def test_current_engine_is_readable_without_manually_updating_legacy_versions(
+    workspace, monkeypatch
+):
+    monkeypatch.setattr(jobs, "ENGINE", "relay-future-test")
+    key = uuid4()
+    with TestClient(main.app) as client:
+        main.app.state.jobs.store(
+            jobs.Job(id=key, status="ready", message="Ready", result={"tracks": []}), False
+        )
+        response = client.get(f"/api/jobs/{key}")
+        assert response.status_code == 200
+        assert response.json()["status"] == "ready"

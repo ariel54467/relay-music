@@ -158,3 +158,19 @@ def test_cancel_analysis_does_not_save_partial_sections(workspace, tmp_path, mon
         with main.app.state.jobs.database() as db:
             assert not db.execute("SELECT * FROM sections").fetchall()
         assert not list(tmp_path.rglob("input-*"))
+
+
+def test_old_plan_remains_readable_but_cannot_render(workspace):
+    with TestClient(main.app) as client:
+        analysis = wait(client, client.post("/api/v1/analysis", files=files("a", "b")))
+        plan = wait(client, client.post("/api/v1/plans", json=request(analysis["id"])))
+        with main.app.state.jobs.database() as db:
+            db.execute(
+                "UPDATE jobs SET body=json_set(body,'$.result.version',?) WHERE id=?",
+                ("relay-0.7.1", plan["id"]),
+            )
+        assert client.get("/api/jobs/" + plan["id"]).status_code == 200
+        for route in ("/api/v1/render/" + plan["id"] + "/0", "/api/v1/export/" + plan["id"]):
+            rejected = client.post(route)
+            assert rejected.status_code == 409
+            assert "Replan" in rejected.json()["detail"]

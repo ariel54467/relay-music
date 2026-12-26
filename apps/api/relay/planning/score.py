@@ -1,6 +1,6 @@
 """Explainable heuristic scores for one directed pair. Never authorizes a stretch."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from math import exp, isfinite, log, log10, sqrt
 
 from ..audio.analysis import Analysis, Section
@@ -32,6 +32,13 @@ class Score:
     coverage: float
     edit_factor: float
     version: str = "1"
+    confidence: dict[str, float] = field(default_factory=dict)
+    status: dict[str, str] = field(default_factory=dict)
+    penalties: dict[str, float] = field(default_factory=dict)
+    bands: list[list[float]] = field(default_factory=list)
+    conflicts: list[str] = field(default_factory=list)
+    structural: float | None = None
+    local_keys: list[dict[str, str | float] | None] = field(default_factory=list)
 
 
 def harmony(a: Key | None, b: Key | None) -> float | None:

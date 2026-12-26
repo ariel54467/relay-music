@@ -1,4 +1,4 @@
-"""Search complete four-bar regions near the two natural boundaries."""
+"""Search complete bar regions near the two natural boundaries."""
 
 from dataclasses import dataclass
 from math import isfinite
@@ -34,37 +34,41 @@ def validate(length_a, length_b, end, entry, tolerance):
         raise ValueError("Choose an incoming start within the first 30 s with room for a fade.")
 
 
-def regions(section: Section, length: float, edge: float, outgoing: bool):
+def regions(section: Section, length: float, edge: float, outgoing: bool, *, bars=4, window=WINDOW):
     if not section.bpm or not isfinite(section.bpm) or section.bpm <= 0:
         return
-    span = BEATS * 60 / section.bpm
+    beats = bars * 4
+    span = beats * 60 / section.bpm
+    positions = {t: i for i, t in enumerate(section.beats)}
     for bar in section.bars:
         point = bar + span if outgoing else bar
         if outgoing:
-            if bar < max(length - WINDOW, CONTEXT) or point > length + SNAP:
+            if bar < max(length - window, CONTEXT) or point > length + SNAP:
                 continue
             if abs(point - length) <= SNAP:
                 point = length
         else:
             if abs(point - edge) <= SNAP:
                 point = edge
-            if point + span > min(WINDOW + SNAP, length - CONTEXT):
+            if point + span > min(window + SNAP, length - CONTEXT):
                 continue
-        first = section.beats.index(bar)
-        if first + BEATS > len(section.beats):
+        first = positions.get(bar)
+        if first is None or first + beats > len(section.beats):
             continue
-        window = slice(first, first + BEATS)
-        support = sum(section.supported[window]) / BEATS if section.supported else 1.0
+        frames = slice(first, first + beats)
+        support = sum(section.supported[frames]) / beats if section.supported else 1.0
         if support < 0.875:
             continue
-        sustain = sum(section.sustain[window]) / BEATS
+        sustain = sum(section.sustain[frames]) / beats
         yield bar, point, support, sustain, span
 
 
-def candidates(a: Analysis, b: Analysis, length_a: float, length_b: float):
+def candidates(
+    a: Analysis, b: Analysis, length_a: float, length_b: float, *, bars=4, window=WINDOW
+):
     """Rank legal edits, keeping musical skips as the primary cost."""
-    tails = list(regions(a.outro, length_a, a.end, True))
-    heads = list(regions(b.intro, length_b, b.start, False))
+    tails = list(regions(a.outro, length_a, a.end, True, bars=bars, window=window))
+    heads = list(regions(b.intro, length_b, b.start, False, bars=bars, window=window))
     pairs = [
         Candidate(
             bar,

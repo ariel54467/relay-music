@@ -126,11 +126,11 @@ def test_unwarped_fallback(pair, tmp_path, monkeypatch):
     )
     monkeypatch.setattr("relay.audio.mix.available", lambda: False)
     data = render(*pair, tmp_path)
-    assert data["plan"]["method"] == "Short fade"
+    assert data["plan"]["method"] == "6 s EQ blend"
     assert data["plan"]["score"]["components"]["phrase"] is None
     assert "unavailable" in data["plan"]["reason"]
     signal, rate = sf.read(tmp_path / "smart.wav")
-    assert abs(len(signal) / rate - 26.8) < 0.001
+    assert abs(len(signal) / rate - 22) < 0.001
     assert np.isfinite(signal).all() and abs(signal).max() < 1
 
 

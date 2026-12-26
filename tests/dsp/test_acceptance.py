@@ -75,6 +75,35 @@ def signals():
     return audio, second
 
 
+def test_layered_handoff_on_delivered_wav(tmp_path):
+    # Put each song in its own channel to measure their contributions after mastering.
+    t = np.arange(18 * RATE) / RATE
+    notes = 0.1 * sum(np.sin(2 * np.pi * hz * t) for hz in (50, 500, 6000))
+    a = np.column_stack((notes, np.zeros_like(t))).astype("float32")
+    b = a[:, ::-1].copy()
+    a[-RATE:] = 0
+    b[:RATE] = 0
+    empty = Section(None, [], [])
+    result = render(a, b, Analysis(empty, empty, 0, 17), Analysis(empty, empty, 1, 18), tmp_path)
+    assert result["plan"]["gain_envelope"] == "three-band"
+    assert result["smart"]["bass_handoff"] == 3
+    assert result["smart"]["overlap"] == 6
+    assert (result["plan"]["exit"], result["plan"]["entry"]) == (11, 1)
+    y, rate = sf.read(tmp_path / "smart.wav")
+
+    def levels(second):
+        start = round(second * rate)
+        return abs(np.fft.rfft(y[start : start + rate // 5], axis=0))[[10, 100, 1200]]
+
+    at = result["smart"]["start"]
+    reference = np.column_stack((levels(at - 1)[:, 0], levels(at + 7)[:, 1]))
+    for offset, bass in ((2, [1, 0]), (3.8, [0, 1])):
+        low, middle, high = levels(at + offset) / reference
+        np.testing.assert_allclose(middle, bass, atol=0.04)
+        np.testing.assert_allclose(high, [2**-0.5] * 2, atol=0.002)
+        np.testing.assert_allclose(low, bass, atol=0.01)
+
+
 def test_natural_cut_and_native_fade(tmp_path):
     a, b = signals()
     empty = Section(None, [], [])
@@ -89,12 +118,12 @@ def test_natural_cut_and_native_fade(tmp_path):
     assert result["original"]["start"] == 14
     assert abs(cut[seam] - cut[seam - 1]).max() < 1e-4
     assert abs(cut[[0, -1]]).max() < 1e-4 and abs(mix[[0, -1]]).max() < 1e-4
-    assert len(mix) == round(26.8 * sr)
+    assert len(mix) == 22 * sr
     assert len(fixed) == 24 * sr
     # Exact sample correlation through the original join guards against shifted
     # source timestamps, swapped channels, or a duplicated incoming sample.
     for ch in (0, 1):
-        for output, margin in ((cut, 100), (mix, 2 * sr), (fixed, 4 * sr)):
+        for output, margin in ((cut, 100), (mix, 6 * sr), (fixed, 4 * sr)):
             for actual, original in [
                 (output[500 : seam - margin, ch], a[-seam + 500 : -margin, ch]),
                 (output[-seam + margin : -500, ch], b[margin : seam - 500, ch]),

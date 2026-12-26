@@ -5,7 +5,7 @@ import shutil
 import sqlite3
 from concurrent.futures import CancelledError
 from contextlib import closing, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from hashlib import file_digest
 from pathlib import Path
 from threading import Condition, Event, Thread
@@ -15,18 +15,23 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, TypeAdapter
 
+from . import feedback
 from .audio import RATE
 from .audio.analysis import ANALYSIS_VERSION, Analysis, analyze
 from .audio.decode import decode
 from .audio.fixtures import CATALOG, DEMO_ORDER, create
 from .audio.mix import ENGINE, PREVIEWS, Transition, render
 from .audio.stretch import available
-from .planning.playlist import CueSettings, PlanRequest, Source, build_plan
+from .export import SHEET_LIMIT, Export
+from .planning.adaptive import ranked
+from .planning.neighbors import safe_retries
+from .planning.playlist import PlanRequest, Source, build_plan
 from .planning.sequence import DEFAULT_CUTOFF
+from .planning.settings import CueSettings
 
 SECTIONS = TypeAdapter(Analysis)
 TRANSITION = TypeAdapter(Transition)
-Kind = Literal["preview", "analysis", "plan"]
+Kind = Literal["preview", "analysis", "plan", "export"]
 
 MIB = 1024**2
 # Inputs are unlinked before rendering. Allow one demo source or all preview WAVs.
@@ -85,6 +90,7 @@ class Job(BaseModel):
     request: PlanRequest | None = None
     cache_key: str | None = None
     _sections: dict[str, Analysis] = PrivateAttr(default_factory=dict)
+    _audition: str | None = PrivateAttr(default=None)
     files: list[FileResult] = Field(default_factory=list)
     settings: Settings = Field(default_factory=Settings)
     result: dict | None = None
@@ -114,6 +120,8 @@ class Task:
     stop: Event = field(default_factory=Event)
     expected: tuple[str, str] | None = None
     planned: Transition | None = None
+    neighbors: tuple[Transition | None, Transition | None] = (None, None)
+    export: Export | None = None
 
     def checkpoint(self):
         if self.stop.is_set():
@@ -158,6 +166,7 @@ class JobQueue:
                 "PRIMARY KEY (owner,digest,version))"
             )
             db.execute("CREATE INDEX IF NOT EXISTS by_digest ON sections(digest,version)")
+            feedback.initialize(db)
             unfinished = db.execute(
                 "SELECT id FROM jobs WHERE json_extract(body, '$.status') "
                 "IN ('queued','running','cancelling')"
@@ -195,6 +204,8 @@ class JobQueue:
                         for digest, analysis in job._sections.items()
                     ],
                 )
+            if job.status == "ready" and job._audition:
+                db.execute("INSERT INTO auditions VALUES(?,?)", (str(job.id), job._audition))
 
     def cached_analysis(self, digest: str):
         with self.database() as db:
@@ -207,7 +218,22 @@ class JobQueue:
     def get(self, key: UUID):
         with self.condition, self.database() as db:
             row = db.execute(
-                "SELECT body FROM jobs WHERE id=? AND version=?", (str(key), ENGINE)
+                # Saved sessions retain their original audio and plans. Cache
+                # lookups below still require the current rendering engine.
+                "SELECT body FROM jobs WHERE id=? AND version IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    str(key),
+                    ENGINE,
+                    "relay-0.11.0",
+                    "relay-0.11.0-rules",
+                    "relay-0.10.0",
+                    "relay-0.10.0-rules",
+                    "relay-0.9.1",
+                    "relay-0.9.0",
+                    "relay-0.8.0",
+                    "relay-0.7.2",
+                    "relay-0.7.1",
+                ),
             ).fetchone()
             if not row:
                 raise HTTPException(404, "Preview expired. Load the pair again.")
@@ -262,6 +288,10 @@ class JobQueue:
                 "AND json_extract(body, '$.settings.fade') IS ? "
                 "AND json_extract(body, '$.settings.end') IS ? "
                 "AND json_extract(body, '$.settings.entry') IS ? "
+                "AND coalesce(json_extract(body, '$.settings.adaptive'),0)=? "
+                "AND json_extract(body, '$.settings.bars') IS ? "
+                "AND coalesce(json_extract(body, '$.settings.technique'),'auto')=? "
+                "AND json_extract(body, '$.settings.candidate') IS ? "
                 "AND coalesce(json_extract(body, '$.settings.outgoing'), 0)=? "
                 "AND coalesce(json_extract(body, '$.settings.incoming'), 1)=? "
                 "AND json_extract(body, '$.status') IN ('ready','queued','running') "
@@ -272,6 +302,10 @@ class JobQueue:
                     settings.fade,
                     settings.end,
                     settings.entry,
+                    settings.adaptive,
+                    settings.bars,
+                    settings.technique,
+                    settings.candidate,
                     settings.outgoing,
                     settings.incoming,
                 ),
@@ -329,16 +363,22 @@ class JobQueue:
             key = f"plan:{ANALYSIS_VERSION}:{self.cutoff}:{available()}:{request.model_dump_json()}"
             return self.cached_job(key) or self.submit(
                 [],
-                settings=Settings(tolerance=request.tolerance, fade=request.fade),
+                settings=Settings(**request.defaults()),
                 kind="plan",
                 request=request,
                 cache_key=key,
                 demo=analysis.result["demo"],
             )
 
+    def current_plan(self, key: UUID):
+        job = self.ready(key, "plan")
+        if job.result.get("version") != ENGINE:
+            raise HTTPException(409, "Playlist plan expired. Replan with the current engine.")
+        return job
+
     def preview(self, key: UUID, index: int, uploads: list[UploadFile] | None):
         with self.condition:
-            job = self.ready(key, "plan")
+            job = self.current_plan(key)
             if not 0 <= index < len(job.result["edges"]):
                 raise HTTPException(422, "Select an adjacent pair from the planned order.")
             analysis = self.ready(job.request.analysis_id, "analysis")
@@ -355,6 +395,11 @@ class JobQueue:
                 settings = settings.model_copy(update={"outgoing": a, "incoming": b})
             expected = tuple(analysis.result["tracks"][i]["sha256"] for i in positions)
             edge = TRANSITION.validate_python(job.result["edges"][index])
+            edges = job.result["edges"]
+            neighbors = (
+                TRANSITION.validate_python(edges[index - 1]) if index else None,
+                TRANSITION.validate_python(edges[index + 1]) if index + 1 < len(edges) else None,
+            )
             cache_key = f"render:{key}:{index}" if demo else None
             if cache_key:
                 cached = self.cached_job(cache_key)
@@ -370,8 +415,41 @@ class JobQueue:
                 uploads,
                 settings=settings,
                 planned=edge,
+                neighbors=neighbors,
                 expected=expected,
                 cache_key=cache_key,
+            )
+
+    def export_mix(self, key: UUID, uploads: list[UploadFile] | None):
+        with self.condition:
+            plan = self.current_plan(key)
+            analysis = self.ready(plan.request.analysis_id, "analysis")
+            if analysis.result["version"] != ANALYSIS_VERSION:
+                raise HTTPException(409, "Playlist analysis expired. Analyze again.")
+            demo = analysis.result["demo"]
+            if (demo and uploads) or (not demo and len(uploads or []) != len(analysis.files)):
+                raise HTTPException(422, "Send all local files in the original analysis order.")
+            result = plan.result
+            edges = [TRANSITION.validate_python(t) for t in result["edges"]]
+            if any(t.technique == "legacy" for t in edges):
+                raise HTTPException(422, "Use Adaptive for every transition to render a full mix.")
+            export = Export(
+                key,
+                analysis.id,
+                analysis.result["tracks"],
+                result["order"],
+                result["sources"],
+                edges,
+                [plan.request.edits.get(i, plan.settings) for i in result["order"][:-1]],
+            )
+            if export.wav_limit >= 2**32:
+                raise HTTPException(413, "Shorten the playlist to fit a standard WAV file.")
+            return self.submit(
+                [FileResult(name=f.name) for f in analysis.files],
+                uploads,
+                settings=plan.settings,
+                kind="export",
+                export=export,
             )
 
     def submit(
@@ -386,6 +464,8 @@ class JobQueue:
         demo: bool | None = None,
         expected: tuple[str, str] | None = None,
         planned: Transition | None = None,
+        neighbors: tuple[Transition | None, Transition | None] = (None, None),
+        export: Export | None = None,
     ):
         with self.condition:
             if self.closing or len(self.active) >= self.max_jobs:
@@ -396,6 +476,8 @@ class JobQueue:
             reservation = (
                 0 if kind == "plan" else max(WORKSPACE, sum(f.size for f in uploads or []))
             )
+            if export:
+                reservation += export.wav_limit + SHEET_LIMIT
             if reservation + library.used_bytes + library.reserved_bytes > self.disk_limit:
                 raise HTTPException(
                     507,
@@ -417,6 +499,8 @@ class JobQueue:
                 reservation,
                 expected=expected,
                 planned=planned,
+                neighbors=neighbors,
+                export=export,
             )
             directory = self.root / str(job.id)
             try:
@@ -460,10 +544,11 @@ class JobQueue:
                 raise HTTPException(409, "Preview is still streaming. Stop playback and retry.")
             if not db.execute("SELECT 1 FROM jobs WHERE id=?", (str(key),)).fetchone():
                 raise HTTPException(404, "Session not found.")
-            if any(
-                t.job.request and t.job.request.analysis_id == key for t in self.active.values()
-            ):
-                raise HTTPException(409, "Wait for playlist planning to finish before deleting.")
+            for task in self.active.values():
+                if task.job.request and task.job.request.analysis_id == key:
+                    raise HTTPException(409, "Wait for planning to finish before deleting.")
+                if task.export and key in (task.export.plan_id, task.export.analysis_id):
+                    raise HTTPException(409, "Wait for the mix export to finish before deleting.")
             try:
                 remove(self.root / str(key))
             except OSError as exc:
@@ -477,9 +562,10 @@ class JobQueue:
     def stream(self, key: UUID, mode: str):
         with self.condition:
             job = self.get(key)
-            if job.status != "ready" or job.kind != "preview":
+            exported = mode in {"mix.wav", "cues.json"}
+            if job.status != "ready" or job.kind != ("export" if exported else "preview"):
                 raise HTTPException(409, "Preview is not ready.")
-            path = self.root / str(key) / f"{mode}.wav"
+            path = self.root / str(key) / (mode if exported else f"{mode}.wav")
             if not path.is_file():
                 raise HTTPException(404, "Preview expired. Load the pair again.")
             self.readers[key] = self.readers.get(key, 0) + 1
@@ -571,6 +657,10 @@ class JobQueue:
     def process(self, task: Task):
         job = task.job
         directory = self.root / str(job.id)
+        if task.export:
+            return task.export.process(
+                task, directory, self.cached_analysis, lambda msg: self.progress(task, msg)
+            )
         if job.kind == "plan":
             request = job.request
             analysis = self.ready(request.analysis_id, "analysis")
@@ -624,6 +714,8 @@ class JobQueue:
                 signals.append(audio)
                 analyses.append(analysis)
             region = analysis.outro if i == 0 and not batch else analysis.intro
+            if job.settings.adaptive:
+                region = (analysis.adaptive_outro if i == 0 else analysis.adaptive_intro) or region
             tracks.append(
                 Track(
                     id=uuid4(),
@@ -640,16 +732,52 @@ class JobQueue:
             raise ValueError(" ".join(errors))
         if batch:
             return {"tracks": tracks, "demo": task.demo, "version": ANALYSIS_VERSION}
+        planned = task.planned
+        alternatives = ()
+        if job.settings.adaptive:
+            self.progress(task, "Comparing transition windows")
+            options = ranked(
+                *analyses,
+                *(t["duration"] for t in tracks),
+                job.settings,
+                outgoing_id=planned.outgoing_id if planned else tracks[0]["id"],
+                incoming_id=planned.incoming_id if planned else tracks[1]["id"],
+            )
+            planned = planned or options[0]
+            alternatives = safe_retries(planned, options, *task.neighbors)
         self.progress(task, "Rendering three previews")
         result = render(
             *signals,
             *analyses,
             directory,
-            planned=task.planned,
+            planned=planned,
+            alternatives=alternatives,
             checkpoint=task.checkpoint,
             max_bytes=WORKSPACE,
-            **job.settings.model_dump(include={"tolerance", "end", "entry", "fade"}),
+            **job.settings.legacy_controls(),
         )
+        if job.settings.adaptive:
+            result["settings"] = job.settings.model_dump(exclude={"outgoing", "incoming"})
+            actual = result["plan"]["candidate_id"]
+            rejected = {p["candidate_id"] for p in result["quality"]["attempts"]}
+            others = tuple(
+                t
+                for t in (planned, *alternatives)
+                if t.candidate_id != actual and t.candidate_id not in rejected
+            )
+            result["alternatives"] = [asdict(t) for t in others]
+            self.progress(task, "Checking the comparison audio")
+            job._audition = feedback.prepare(
+                signals,
+                analyses,
+                directory,
+                result,
+                others,
+                task.checkpoint,
+                WORKSPACE - size(directory),
+                [track["sha256"] for track in tracks],
+            )
+            result["comparison"] = job._audition is not None
         for mode in PREVIEWS:
             result[mode]["url"] = f"/api/audio/{job.id}/{mode}"
         return {**result, "tracks": tracks, "demo": task.demo}

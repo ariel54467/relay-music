@@ -1,7 +1,10 @@
 import {
+  blendRequest,
   defaultSettings,
+  editRequest,
   presets,
   requestJob,
+  sameSettings,
   upload,
   type Blend,
   type Job,
@@ -40,6 +43,74 @@ export type Playlist = {
   before?: Entry[]
 }
 export type Selection = { list: Playlist; index: number }
+export type ExportedMix = {
+  id: string
+  planId: string
+  wav: string
+  cues: string
+  frames: number
+}
+
+export function canExport(list: Playlist) {
+  return (
+    !!list.analysis &&
+    !!list.plan?.edges.length &&
+    list.plan.edges.every((edge) => edge.technique && edge.technique !== 'legacy')
+  )
+}
+
+function adaptiveSettings<T extends Blend>(settings: T) {
+  if (settings.adaptive) return settings
+  return {
+    ...settings,
+    adaptive: true,
+    technique: settings.fade ? ('native' as const) : ('auto' as const),
+  }
+}
+
+export async function renderMix(
+  list: Playlist,
+  signal: AbortSignal,
+  report: (job: Job<unknown>) => void,
+  pairSettings?: Settings,
+): Promise<ExportedMix | null> {
+  if (!canExport(list)) {
+    // Prepare a separate plan so exporting never changes the studio order or preview.
+    const edits = Object.fromEntries(
+      Object.entries(list.plan?.edits ?? {}).map(([id, settings]) => [
+        id,
+        editRequest(adaptiveSettings(settings)),
+      ]),
+    )
+    if (pairSettings) edits[0] = editRequest(adaptiveSettings(pairSettings))
+    const prepared = await requestPlan(
+      { ...list, preserve: true, blend: adaptiveSettings(list.blend) },
+      signal,
+      report,
+      edits,
+    )
+    if (!prepared) return null
+    list = prepared
+  }
+  if (!list.plan || !list.analysis || !canExport(list))
+    throw new Error('Could not prepare every transition for the full mix.')
+  const { id: planId } = list.plan
+  // Upload the analysis files once in their original order, even after reordering or repeats.
+  const options =
+    list.sources[0].demo !== undefined
+      ? {}
+      : {
+          body: upload(list.analysis.sources.map((i) => list.sources[i].file!)),
+        }
+  const data = await requestJob<Omit<ExportedMix, 'planId' | 'id'>>(
+    '/api/v1/export/' + planId,
+    options,
+    signal,
+    report,
+  )
+  return data && { ...data, planId }
+}
+
 export const manifest = (f: File) => /\.m3u8?$/i.test(f.name)
 
 function normalize(name: string) {
@@ -143,12 +214,13 @@ type Edit = { index: number; settings: Settings }
 
 export function planEdits(list: Playlist, edit?: Edit): Record<string, Settings> {
   if (!edit) return {}
-  const edits = { ...list.plan?.edits }
+  const edits = Object.fromEntries(
+    Object.entries(list.plan?.edits ?? {}).map(([id, settings]) => [id, editRequest(settings)]),
+  )
   const id = list.entries[edit.index].id
   const defaults = { ...defaultSettings, ...list.blend }
-  if ((Object.keys(defaults) as (keyof Settings)[]).every((k) => defaults[k] === edit.settings[k]))
-    delete edits[id]
-  else edits[id] = edit.settings
+  if (sameSettings(defaults, edit.settings)) delete edits[id]
+  else edits[id] = editRequest(edit.settings)
   return edits
 }
 
@@ -157,6 +229,16 @@ export async function planPlaylist(
   signal: AbortSignal,
   report: (job: Job<unknown>) => void,
   edit?: Edit,
+) {
+  return requestPlan(list, signal, report, planEdits(list, edit), !!edit || list.preserve)
+}
+
+async function requestPlan(
+  list: Playlist,
+  signal: AbortSignal,
+  report: (job: Job<unknown>) => void,
+  edits: Record<string, Settings>,
+  preserve = list.preserve,
 ) {
   const used = usedSources(list)
   const demo = list.sources[0].demo !== undefined
@@ -183,10 +265,10 @@ export async function planPlaylist(
       body: JSON.stringify({
         analysis_id: analysis.id,
         entries,
-        preserve: edit ? true : list.preserve,
+        preserve,
         lock_first: list.lockFirst,
-        ...list.blend,
-        edits: planEdits(list, edit),
+        ...blendRequest(list.blend),
+        edits,
       }),
     },
     signal,

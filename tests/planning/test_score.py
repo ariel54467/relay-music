@@ -136,7 +136,8 @@ def test_scoring_cannot_override_safety(monkeypatch):
     for intro in (replace(BASE, bpm=145), replace(BASE, bar_confidence=0.1)):
         result = plan(PAIR, replace(PAIR, intro=intro), 32, 32, weights=harmony_only)
         assert result.score.heuristic_out_of_100 == 100
-        assert result.method == "Short fade" and result.score.components["phrase"] is None
+        assert result.method == "6 s EQ blend" and result.score.components["phrase"] is None
+        assert result.tempo is None and result.rate_a == result.rate_b == 1
     edited = plan(PAIR, PAIR, 32, 32, end=29.3, entry=1.7)
     assert edited.method == "Short fade"
     assert edited.score.edit_factor == pytest.approx(exp(-4.4 / 20))

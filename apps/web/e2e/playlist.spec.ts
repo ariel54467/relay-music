@@ -29,17 +29,17 @@ test('score, optimize, undo and preview a locked plan', async ({ page }, testInf
   await open.click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: 'Score order' }).click()
-  await expect(dialog.getByText(/99.9 \/ 400/)).toBeVisible({ timeout: 90000 })
+  await expect(dialog.getByText(/102.6 \/ 400/)).toBeVisible({ timeout: 90000 })
   await expect(dialog.locator('.edge-score')).toHaveCount(4)
   await dialog.getByLabel('Preserve order').uncheck()
   await dialog.getByRole('button', { name: 'Optimize order' }).click()
-  await expect(dialog.getByText(/99.9 → 218.2/)).toBeVisible()
+  await expect(dialog.getByText(/102.6 → 219.5/)).toBeVisible()
   await expect(dialog.getByRole('listitem').first()).toContainText('Overpass')
   await page.screenshot({ path: testInfo.outputPath('optimized.png') })
   await dialog.getByRole('button', { name: 'Undo order' }).click()
   await dialog.getByLabel('Lock first').check()
   await dialog.getByRole('button', { name: 'Optimize order' }).click()
-  await expect(dialog.getByText(/99.9 → 197.0/)).toBeVisible()
+  await expect(dialog.getByText(/102.6 → 197.3/)).toBeVisible()
   await expect(dialog.getByRole('listitem').first()).toContainText('Afterglow')
   await expect(dialog.getByRole('listitem').nth(1)).toContainText('Nightfall')
   await page.setViewportSize({ width: 390, height: 844 })
@@ -132,6 +132,7 @@ test('long manifest reports a failed source on every occurrence and allows retry
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Import tracks' })).toBeEnabled({ timeout: 90000 })
   await page.setViewportSize({ width: 360, height: 740 })
+  await page.getByRole('button', { name: 'Import tracks' }).click()
   await page.locator('input[type=file]').setInputFiles([
     {
       name: 'all.m3u',
@@ -140,6 +141,7 @@ test('long manifest reports a failed source on every occurrence and allows retry
     },
     { name: 'bad.wav', mimeType: 'audio/wav', buffer: Buffer.from('invalid') },
   ])
+  await page.getByRole('button', { name: 'Open playlist' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('listitem')).toHaveCount(200)
   await dialog.getByRole('button', { name: 'Score order' }).click()
@@ -204,6 +206,7 @@ test('M3U resolution preserves repeated local files', async ({ page }) => {
   const { result } = await (await page.request.post('/api/demo')).json()
   const wav = await (await page.request.get(result.smart.url)).body()
   await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: 'Import tracks' }).click()
   await page.locator('input[type=file]').setInputFiles([
     {
       name: 'order.m3u8',
@@ -213,6 +216,7 @@ test('M3U resolution preserves repeated local files', async ({ page }) => {
     { name: 'a.wav', mimeType: 'audio/wav', buffer: wav },
     { name: 'extra.wav', mimeType: 'audio/wav', buffer: wav },
   ])
+  await page.getByRole('button', { name: 'Open playlist' }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText(/2 unresolved/)).toBeVisible()
   const preview = dialog.getByRole('button', { name: 'Preview tracks 2 and 3' })

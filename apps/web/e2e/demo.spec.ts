@@ -84,14 +84,23 @@ test('cancel an import, retry, play and remove the local pair', async ({ page },
   )
   const picker = page.locator('input[type=file]')
   const jobResponse = page.waitForResponse('**/api/tracks')
-  await picker.setInputFiles(files)
+  await page.getByRole('button', { name: 'Import tracks' }).click()
+  await picker.setInputFiles([files[1]])
+  await expect(page.getByText('Choose one more track.')).toBeVisible()
+  await picker.setInputFiles([{ ...files[0], name: 'skip.wav' }])
+  await picker.setInputFiles([files[0]])
+  await page.getByRole('button', { name: 'Deselect all' }).click()
+  for (const file of files) await page.getByRole('checkbox', { name: file.name }).check()
+  await expect(page.getByText('2 of 3 tracks selected')).toBeVisible()
+  await page.getByRole('button', { name: 'Load pair' }).click()
   const { id } = await (await jobResponse).json()
   await page.getByRole('button', { name: 'Cancel job' }).click()
   await expect(page.getByRole('button', { name: 'Play demo' })).toBeEnabled({ timeout: 45000 })
   await expect(page.getByText(/Job cancelled/)).toBeVisible()
   expect((await (await page.request.get('/api/jobs/' + id)).json()).status).toBe('cancelled')
   const retry = page.waitForResponse('**/api/tracks')
-  await picker.setInputFiles(files)
+  await page.getByRole('button', { name: 'Import tracks' }).click()
+  await page.getByRole('button', { name: 'Load pair' }).click()
   const parent = await (await retry).json()
   await expect(page.getByRole('heading', { name: 'Local pair' })).toBeVisible({ timeout: 45000 })
   await expect(page.getByRole('heading', { name: 'Replay-original' })).toBeVisible()
@@ -131,6 +140,7 @@ test('both file errors are visible and the previous pair survives', async ({ pag
   const play = page.getByRole('button', { name: 'Play demo' })
   await expect(play).toBeEnabled({ timeout: 90000 })
   await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: 'Import tracks' }).click()
   await page.locator('input[type=file]').setInputFiles(
     ['broken-' + 'a'.repeat(80) + '.wav', 'wrong.flac'].map((name) => ({
       name,
@@ -138,6 +148,7 @@ test('both file errors are visible and the previous pair survives', async ({ pag
       buffer: Buffer.from('bad file'),
     })),
   )
+  await page.getByRole('button', { name: 'Load pair' }).click()
   const alert = page.getByRole('alert')
   await expect(alert).toContainText('broken-')
   await expect(alert).toContainText('wrong.flac')
@@ -152,10 +163,13 @@ test('both file errors are visible and the previous pair survives', async ({ pag
   await expect(page.getByText('Confirm delete')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(alert).toHaveCount(0)
+  await page.getByRole('button', { name: 'Import tracks' }).click()
+  await page.getByRole('button', { name: 'Deselect all' }).click()
   await page.locator('input[type=file]').setInputFiles([
     { name: 'empty.wav', mimeType: 'audio/wav', buffer: Buffer.alloc(0) },
     { name: 'other.wav', mimeType: 'audio/wav', buffer: Buffer.from('unprocessed') },
   ])
+  await page.getByRole('button', { name: 'Load pair' }).click()
   await expect(alert).toContainText('empty.wav')
   await expect(alert).toContainText('Empty file')
   await expect(alert).not.toContainText('other.wav')
@@ -250,4 +264,79 @@ test('edit the demo, hear a native fade and restore the default blend', async ({
   await render.click()
   await expect(page.getByRole('heading', { name: 'Beat matched' })).toBeVisible()
   await expect(page.locator('.reason')).not.toContainText('Music skipped')
+})
+
+test('narrow transport supports keyboard volume, mute and dialog return', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto('/')
+  const seek = page.getByRole('slider', { name: 'Seek' })
+  await expect(seek).toBeEnabled({ timeout: 90000 })
+  const volume = page.getByRole('slider', { name: 'Volume' })
+  const mute = page.getByRole('button', { name: 'Mute', exact: true })
+  for (const width of [900, 600, 360, 320]) {
+    await page.setViewportSize({ width, height: 640 })
+    await expect(volume).toBeVisible()
+    await expect(mute).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+    expect(await seek.evaluate((el) => el.clientWidth)).toBeGreaterThan(48)
+  }
+  await seek.focus()
+  await page.keyboard.press('Tab')
+  await expect(mute).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(volume).toBeFocused()
+  await page.keyboard.press('ArrowLeft')
+  await expect(volume).toHaveAttribute('aria-valuetext', '77%')
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Space')
+  await expect(volume).toHaveValue('0')
+  await page.keyboard.press('Enter')
+  await expect(volume).toHaveValue('0.77')
+  await expect(page.locator('audio')).toHaveJSProperty('paused', true)
+  const edit = page.getByRole('button', { name: 'Edit cues' })
+  await edit.press('Enter')
+  await expect(page.getByRole('button', { name: 'Close cue editor' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(edit).toBeFocused()
+})
+
+test('download complete imported pair and unscored playlist in checked order', async ({ page }) => {
+  test.setTimeout(240000)
+  await page.goto('/')
+  const open = page.getByRole('button', { name: 'Import tracks' })
+  await expect(open).toBeEnabled({ timeout: 90000 })
+  const { result } = await (await page.request.post('/api/demo')).json()
+  const files = await Promise.all(
+    ['smart', 'original', 'fixed'].map(async (key) => ({
+      name: key + '.wav',
+      mimeType: 'audio/wav',
+      buffer: await (await page.request.get(result[key].url)).body(),
+    })),
+  )
+  for (const count of [2, 3]) {
+    await open.click()
+    await page
+      .locator('input[type=file]')
+      .setInputFiles(count === 2 ? files.slice(0, 2) : [files[2]])
+    await page.getByRole('button', { name: count === 2 ? 'Load pair' : 'Open playlist' }).click()
+    const scope =
+      count === 2 ? page.locator('aside') : page.getByRole('dialog', { name: 'Playlist order' })
+    const render = scope.getByRole('button', { name: 'Render full mix' })
+    await expect(render).toBeEnabled({ timeout: 60000 })
+    await render.click()
+    const dialog = page.getByRole('dialog', { name: 'Full mix' })
+    await expect(dialog).toBeVisible({ timeout: 90000 })
+    const sheet = await dialog.getByRole('link', { name: 'JSON cue sheet' }).getAttribute('href')
+    const cues = await (await page.request.get(sheet!)).json()
+    expect(cues.names.map((name: string) => name.replace(/\.wav$/, ''))).toEqual(
+      ['smart', 'original', 'fixed'].slice(0, count),
+    )
+    expect(cues.transitions).toHaveLength(count - 1)
+    const download = page.waitForEvent('download')
+    await dialog.getByRole('link', { name: 'Full mix WAV' }).click()
+    const wav = await readFile(await (await download).path())
+    expect(wav.readUInt32LE(40)).toBe(cues.frames * 4)
+    expect(wav.length).toBeGreaterThan(files[0].buffer.length)
+    await dialog.getByRole('button', { name: 'Close full mix' }).click()
+  }
 })
